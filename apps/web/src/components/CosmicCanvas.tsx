@@ -29,8 +29,10 @@ export function CosmicCanvas({ mode, warping }: CosmicCanvasProps) {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
     const resize = () => {
-      canvas.width = Math.floor(window.innerWidth * dpr);
-      canvas.height = Math.floor(window.innerHeight * dpr);
+      const w = Math.max(1, window.innerWidth);
+      const h = Math.max(1, window.innerHeight);
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
     resize();
@@ -52,11 +54,11 @@ export function CosmicCanvas({ mode, warping }: CosmicCanvasProps) {
     ];
 
     const render = (now: number) => {
-      const w = window.innerWidth;
-      const h = window.innerHeight;
+      const w = Math.max(1, window.innerWidth);
+      const h = Math.max(1, window.innerHeight);
       const cx = w * 0.5;
       const cy = h * 0.42;
-      const elapsed = (now - start) / 1000;
+      const elapsed = Math.max(0, (now - start) / 1000);
 
       const bang = Math.min(1, elapsed / 1.4);
       const easeBang = 1 - Math.pow(1 - bang, 3);
@@ -69,15 +71,16 @@ export function CosmicCanvas({ mode, warping }: CosmicCanvasProps) {
         ctx.strokeStyle = 'rgba(138, 102, 34, 0.14)';
         ctx.lineWidth = 1;
         for (const p of planets) {
+          const r = Math.max(1, p.radius * 0.85);
           ctx.beginPath();
-          ctx.arc(cx, cy, p.radius * 0.85, 0, Math.PI * 2);
+          ctx.arc(cx, cy, r, 0, Math.PI * 2);
           ctx.stroke();
         }
         animId = requestAnimationFrame(render);
         return;
       }
 
-      const bg = ctx.createRadialGradient(cx, cy, 10, cx, cy, Math.max(w, h) * 0.75);
+      const bg = ctx.createRadialGradient(cx, cy, 10, cx, cy, Math.max(20, Math.max(w, h) * 0.75));
       bg.addColorStop(0, warping ? '#1e2558' : '#111633');
       bg.addColorStop(0.55, '#090d1f');
       bg.addColorStop(1, '#040611');
@@ -89,21 +92,22 @@ export function CosmicCanvas({ mode, warping }: CosmicCanvasProps) {
         const sy = s.y * h;
         ctx.fillStyle = `rgba(248, 244, 232, ${s.alpha * (warping ? 0.95 : 0.75)})`;
         ctx.beginPath();
-        ctx.arc(sx, sy, s.r, 0, Math.PI * 2);
+        ctx.arc(sx, sy, Math.max(0.5, s.r), 0, Math.PI * 2);
         ctx.fill();
       }
 
       if (bang < 1) {
+        const shockRadius = Math.max(1, 24 + easeBang * Math.min(w, h) * 0.45);
         ctx.strokeStyle = `rgba(232, 195, 92, ${(1 - bang) * 0.65})`;
         ctx.lineWidth = 2.5;
         ctx.beginPath();
-        ctx.arc(cx, cy, 24 + easeBang * Math.min(w, h) * 0.45, 0, Math.PI * 2);
+        ctx.arc(cx, cy, shockRadius, 0, Math.PI * 2);
         ctx.stroke();
       }
 
       const scale = Math.min(w, h) < 640 ? 0.65 : 1;
       for (const p of planets) {
-        const r = p.radius * scale * (0.35 + 0.65 * easeBang);
+        const r = Math.max(1, p.radius * scale * (0.35 + 0.65 * easeBang));
         ctx.strokeStyle = warping
           ? 'rgba(232, 195, 92, 0.32)'
           : 'rgba(232, 195, 92, 0.14)';
@@ -118,17 +122,18 @@ export function CosmicCanvas({ mode, warping }: CosmicCanvasProps) {
 
         ctx.fillStyle = p.color;
         ctx.beginPath();
-        ctx.arc(px, py, p.size * scale, 0, Math.PI * 2);
+        ctx.arc(px, py, Math.max(1, p.size * scale), 0, Math.PI * 2);
         ctx.fill();
       }
 
-      const sunGlow = ctx.createRadialGradient(cx, cy, 2, cx, cy, 38 * scale);
+      const sunRadius = Math.max(2, 38 * scale);
+      const sunGlow = ctx.createRadialGradient(cx, cy, 2, cx, cy, sunRadius);
       sunGlow.addColorStop(0, 'rgba(255, 236, 179, 0.95)');
       sunGlow.addColorStop(0.5, 'rgba(212, 175, 55, 0.35)');
       sunGlow.addColorStop(1, 'rgba(212, 175, 55, 0)');
       ctx.fillStyle = sunGlow;
       ctx.beginPath();
-      ctx.arc(cx, cy, 38 * scale, 0, Math.PI * 2);
+      ctx.arc(cx, cy, sunRadius, 0, Math.PI * 2);
       ctx.fill();
 
       animId = requestAnimationFrame(render);

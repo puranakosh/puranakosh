@@ -4,11 +4,28 @@ import { FormEvent, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Search, Sparkles, BookOpen, ScrollText, Film, Sun, Moon, ShieldCheck, UserCheck } from 'lucide-react';
 import { CosmicCanvas } from '@/components/CosmicCanvas';
+import { AmbientAudioToggle } from '@/components/AmbientAudioProvider';
 
 type ModeChip = 'all' | 'asi' | 'purana' | 'visual';
 
 const DEFAULT_SITE_SLUG = 'lepakshi-veerabhadra-temple';
 const WARP_PULSE_MS = 900;
+const SEARCH_TIMEOUT_MS = 2500;
+
+const LAYER_PARAM_BY_CHIP: Record<ModeChip, string> = {
+  all: 'all',
+  asi: 'asi',
+  purana: 'purana',
+  visual: 'visual',
+};
+
+interface SearchResultItem {
+  slug?: unknown;
+}
+
+interface SearchResponse {
+  results?: SearchResultItem[];
+}
 
 function toSiteSlug(input: string): string {
   const normalized = input
@@ -22,6 +39,38 @@ function toSiteSlug(input: string): string {
   return normalized || DEFAULT_SITE_SLUG;
 }
 
+async function resolveSiteSlug(
+  rawQuery: string,
+  chip: ModeChip,
+  signal: AbortSignal
+): Promise<string> {
+  const fallbackSlug = toSiteSlug(rawQuery);
+  const apiBase = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000').replace(
+    /\/+$/,
+    ''
+  );
+  const layer = LAYER_PARAM_BY_CHIP[chip];
+  const endpoint = `${apiBase}/search?q=${encodeURIComponent(rawQuery)}&layer=${encodeURIComponent(layer)}&limit=5`;
+
+  try {
+    const res = await fetch(endpoint, {
+      signal,
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) {
+      return fallbackSlug;
+    }
+    const payload = (await res.json()) as SearchResponse;
+    const firstSlug = payload.results?.[0]?.slug;
+    if (typeof firstSlug === 'string' && firstSlug.trim().length > 0) {
+      return firstSlug.trim();
+    }
+    return fallbackSlug;
+  } catch {
+    return fallbackSlug;
+  }
+}
+
 const CHIPS: { id: ModeChip; label: string; icon: typeof Search }[] = [
   { id: 'all', label: 'All Sources', icon: Sparkles },
   { id: 'asi', label: 'ASI & Epigraphy', icon: ShieldCheck },
@@ -32,6 +81,8 @@ const CHIPS: { id: ModeChip; label: string; icon: typeof Search }[] = [
 export default function HomePage() {
   const router = useRouter();
   const warpTimerRef = useRef<number | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const searchRunIdRef = useRef(0);
   const [mode, setMode] = useState<'cosmic' | 'parchment'>('cosmic');
   const [chip, setChip] = useState<ModeChip>('all');
   const [query, setQuery] = useState('');
@@ -44,28 +95,76 @@ export default function HomePage() {
 
   useEffect(() => {
     return () => {
+      searchRunIdRef.current += 1;
       if (warpTimerRef.current !== null) {
         window.clearTimeout(warpTimerRef.current);
+        warpTimerRef.current = null;
+      }
+      if (abortControllerRef.current !== null) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
       }
     };
   }, []);
 
-  const onSearch = (e: FormEvent) => {
+  const onSearch = async (e: FormEvent) => {
     e.preventDefault();
-    const trimmed = query.trim() || 'Lepakshi Veerabhadra Temple';
-    const slug = toSiteSlug(query);
+    const runId = ++searchRunIdRef.current;
+
     if (warpTimerRef.current !== null) {
       window.clearTimeout(warpTimerRef.current);
+      warpTimerRef.current = null;
     }
+    if (abortControllerRef.current !== null) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+
+    const rawQuery = query.trim();
+    const displayQuery = rawQuery || 'Lepakshi Veerabhadra Temple';
+    const startedAt = performance.now();
+
     setWarping(true);
     setStatusNote(
-      `Retrieving verified [${CHIPS.find((c) => c.id === chip)?.label}] chunks for "${trimmed}" — strict 3-layer citation check active.`
+      `Retrieving verified [${CHIPS.find((c) => c.id === chip)?.label}] chunks for "${displayQuery}" — strict 3-layer citation check active.`
     );
+
+    let targetSlug = DEFAULT_SITE_SLUG;
+    if (rawQuery.length > 0) {
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      const timeoutId = window.setTimeout(() => controller.abort(), SEARCH_TIMEOUT_MS);
+      try {
+        targetSlug = await resolveSiteSlug(rawQuery, chip, controller.signal);
+      } finally {
+        window.clearTimeout(timeoutId);
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
+      }
+    }
+
+    if (runId !== searchRunIdRef.current) {
+      return;
+    }
+
+    const remainingMs = Math.max(0, WARP_PULSE_MS - (performance.now() - startedAt));
+    const destination = `/sites/${encodeURIComponent(targetSlug)}`;
+
+    if (remainingMs === 0) {
+      setWarping(false);
+      router.push(destination);
+      return;
+    }
+
     warpTimerRef.current = window.setTimeout(() => {
       warpTimerRef.current = null;
+      if (runId !== searchRunIdRef.current) {
+        return;
+      }
       setWarping(false);
-      router.push(`/sites/${slug}`);
-    }, WARP_PULSE_MS);
+      router.push(destination);
+    }, remainingMs);
   };
 
   return (
@@ -102,6 +201,8 @@ export default function HomePage() {
         </div>
 
         <div className="flex items-center gap-2">
+          <AmbientAudioToggle />
+
           <button
             type="button"
             onClick={() => setMode(isCosmic ? 'parchment' : 'cosmic')}
@@ -157,7 +258,7 @@ export default function HomePage() {
             ASI-verified archaeology, epigraphy, Vedic literature, and Sthala Puranas—strictly separated and cited.
           </p>
 
-          <form onSubmit={onSearch} className="mt-7">
+          <form onSubmit={(e) => void onSearch(e)} className="mt-7">
             <div
               className={`flex items-center gap-2 rounded-full border px-4 py-2.5 transition focus-within:ring-2 focus-within:ring-amber-400/60 ${
                 isCosmic

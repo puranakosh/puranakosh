@@ -1,6 +1,7 @@
 import { Suspense } from 'react';
 import Link from 'next/link';
 import { CitationExport, type CitationRecord } from '@/components/CitationExport';
+import { StoryBeatStepper, type StoryBeat } from '@/components/StoryBeatStepper';
 
 interface SitePageProps {
   params: Promise<{ slug: string }>;
@@ -112,6 +113,92 @@ function readMetadataString(
   if (!metadata) return null;
   const value = metadata[key];
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+}
+
+function buildStoryBeats(
+  asiAndEpigraphy: SiteDetailResponse['asi_and_epigraphy'],
+  sthalaPuranaAndVedic: SiteDetailResponse['sthala_purana_and_vedic'],
+  correlations: CorrelationRecord[],
+  citationMap: Map<string, CitationRecord>
+): StoryBeat[] {
+  const beats: StoryBeat[] = [];
+
+  for (const rec of asiAndEpigraphy.asi_records) {
+    beats.push({
+      id: `asi-${rec.id}`,
+      layer: 'Layer 1 · ASI & Epigraphy',
+      title: rec.dynasty ? `${rec.period_bce_ce} · ${rec.dynasty}` : rec.period_bce_ce,
+      summary: rec.excavation_summary,
+      provenance:
+        [rec.verification_tier, rec.copyright_status?.replace(/_/g, ' ')]
+          .filter(Boolean)
+          .join(' · ') || 'ASI record',
+    });
+  }
+
+  for (const ins of asiAndEpigraphy.inscriptions) {
+    beats.push({
+      id: `ins-${ins.id}`,
+      layer: 'Layer 1 · ASI & Epigraphy',
+      title: ins.date_ce ? `${ins.volume_ref} (${ins.date_ce})` : ins.volume_ref,
+      summary: ins.translation_en,
+      provenance: [ins.volume_ref, `${ins.script} / ${ins.language}`, ins.ruler]
+        .filter(Boolean)
+        .join(' · '),
+    });
+  }
+
+  for (const sp of sthalaPuranaAndVedic.sthala_puranas) {
+    beats.push({
+      id: `sp-${sp.id}`,
+      layer: 'Layer 2 · Sthala Purana & Vedic',
+      title: sp.deity_primary,
+      summary: sp.narrative_summary,
+      provenance:
+        [sp.manuscript_source, sp.language, sp.verification_tier]
+          .filter(Boolean)
+          .join(' · ') || 'Sthala Purana record',
+    });
+  }
+
+  for (const link of sthalaPuranaAndVedic.vedic_puranic_links) {
+    beats.push({
+      id: `vpl-${link.id}`,
+      layer: 'Layer 2 · Sthala Purana & Vedic',
+      title: `${link.text_name} (${link.corpus_type})`,
+      summary: link.relation_note ?? link.canto_chapter_verse,
+      provenance: `${link.text_name} · ${link.canto_chapter_verse}`,
+    });
+  }
+
+  for (const corr of correlations) {
+    const title = readMetadataString(corr.metadata, 'title') ?? 'Scholarly Correlation';
+    const relation = readMetadataString(corr.metadata, 'relation');
+    const linkedCitation = corr.citation_id
+      ? citationMap.get(corr.citation_id)
+      : undefined;
+    const provenance = linkedCitation
+      ? [
+          linkedCitation.author_or_org,
+          linkedCitation.publication_year !== null
+            ? String(linkedCitation.publication_year)
+            : null,
+          linkedCitation.source_title,
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : 'Layer 3 correlation record';
+
+    beats.push({
+      id: `corr-${corr.id}`,
+      layer: 'Layer 3 · Correlation',
+      title: relation ? `${title} · ${relation.replace(/_/g, ' ')}` : title,
+      summary: corr.content_text,
+      provenance,
+    });
+  }
+
+  return beats;
 }
 
 async function fetchSiteRecord(slug: string): Promise<FetchSiteResult> {
@@ -269,6 +356,12 @@ async function SiteEncyclopediaContent({ params }: SitePageProps) {
   const { site, asi_and_epigraphy, sthala_purana_and_vedic, correlations, citations } =
     result.data;
   const citationMap = new Map(citations.map((c) => [c.id, c]));
+  const beats = buildStoryBeats(
+    asi_and_epigraphy,
+    sthala_purana_and_vedic,
+    correlations,
+    citationMap
+  );
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
@@ -300,6 +393,14 @@ async function SiteEncyclopediaContent({ params }: SitePageProps) {
           </span>
         )}
       </div>
+
+      {/* Visual Story Mode */}
+      <StoryBeatStepper
+        siteName={site.name_en}
+        latitude={site.latitude}
+        longitude={site.longitude}
+        beats={beats}
+      />
 
       {/* Strict Split: Layer 1 (Empirical) vs Layer 2 (Traditional) */}
       <section className="grid gap-6 lg:grid-cols-2">
