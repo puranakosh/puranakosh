@@ -1,10 +1,26 @@
 'use client';
 
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { Search, Sparkles, BookOpen, ScrollText, Film, Sun, Moon, ShieldCheck, UserCheck } from 'lucide-react';
 import { CosmicCanvas } from '@/components/CosmicCanvas';
 
 type ModeChip = 'all' | 'asi' | 'purana' | 'visual';
+
+const DEFAULT_SITE_SLUG = 'lepakshi-veerabhadra-temple';
+const WARP_PULSE_MS = 900;
+
+function toSiteSlug(input: string): string {
+  const normalized = input
+    .trim()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 120);
+  return normalized || DEFAULT_SITE_SLUG;
+}
 
 const CHIPS: { id: ModeChip; label: string; icon: typeof Search }[] = [
   { id: 'all', label: 'All Sources', icon: Sparkles },
@@ -14,6 +30,8 @@ const CHIPS: { id: ModeChip; label: string; icon: typeof Search }[] = [
 ];
 
 export default function HomePage() {
+  const router = useRouter();
+  const warpTimerRef = useRef<number | null>(null);
   const [mode, setMode] = useState<'cosmic' | 'parchment'>('cosmic');
   const [chip, setChip] = useState<ModeChip>('all');
   const [query, setQuery] = useState('');
@@ -24,14 +42,30 @@ export default function HomePage() {
 
   const isCosmic = mode === 'cosmic';
 
+  useEffect(() => {
+    return () => {
+      if (warpTimerRef.current !== null) {
+        window.clearTimeout(warpTimerRef.current);
+      }
+    };
+  }, []);
+
   const onSearch = (e: FormEvent) => {
     e.preventDefault();
     const trimmed = query.trim() || 'Lepakshi Veerabhadra Temple';
+    const slug = toSiteSlug(query);
+    if (warpTimerRef.current !== null) {
+      window.clearTimeout(warpTimerRef.current);
+    }
     setWarping(true);
     setStatusNote(
       `Retrieving verified [${CHIPS.find((c) => c.id === chip)?.label}] chunks for "${trimmed}" — strict 3-layer citation check active.`
     );
-    window.setTimeout(() => setWarping(false), 900);
+    warpTimerRef.current = window.setTimeout(() => {
+      warpTimerRef.current = null;
+      setWarping(false);
+      router.push(`/sites/${slug}`);
+    }, WARP_PULSE_MS);
   };
 
   return (
