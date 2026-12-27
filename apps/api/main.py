@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 from typing import Any
 
@@ -8,11 +9,31 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from psycopg.rows import dict_row
 
+logger = logging.getLogger("puranakosh.api")
+
 app = FastAPI(title="Puranakosh API", version="0.1.0")
 
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
     "postgresql://puranakosh:change_me_local_only@localhost:5433/puranakosh_staging",
+)
+MEILI_URL = os.getenv("MEILI_URL", "http://localhost:7700")
+MEILI_MASTER_KEY = os.getenv("MEILI_MASTER_KEY") or None
+MEILI_INDEX = os.getenv("MEILI_INDEX", "sites")
+MEILI_SEARCH_TIMEOUT_SECONDS = 2
+
+PUBLIC_SITE_KEYS = (
+    "id",
+    "slug",
+    "name_en",
+    "name_local",
+    "asi_p1371_id",
+    "state",
+    "district",
+    "latitude",
+    "longitude",
+    "protection_status",
+    "architectural_style",
 )
 
 CORS_ORIGINS = [
@@ -139,6 +160,44 @@ LAYER_PRESENCE_SQL: dict[str, str] = {
 
 def _escape_like(term: str) -> str:
     return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _search_meilisearch(
+    query: str,
+    normalized_layer: str,
+    limit: int,
+) -> list[dict[str, Any]] | None:
+    try:
+        import meilisearch
+    except ImportError:
+        logger.warning("meilisearch package not installed; falling back to PostgreSQL.")
+        return None
+
+    options: dict[str, Any] = {"limit": limit}
+    if normalized_layer != "all":
+        options["filter"] = f'layers = "{normalized_layer}"'
+
+    try:
+        client = meilisearch.Client(
+            MEILI_URL,
+            MEILI_MASTER_KEY,
+            timeout=MEILI_SEARCH_TIMEOUT_SECONDS,
+        )
+        response = client.index(MEILI_INDEX).search(query, options)
+        hits = response.get("hits") if isinstance(response, dict) else None
+        if not hits:
+            return None
+        return [
+            {key: hit.get(key) for key in PUBLIC_SITE_KEYS}
+            for hit in hits
+            if isinstance(hit, dict) and hit.get("slug")
+        ] or None
+    except Exception as exc:
+        logger.warning(
+            "Meilisearch query failed (%s); falling back to PostgreSQL.",
+            type(exc).__name__,
+        )
+        return None
 
 
 def _enrich_citation(row: dict[str, Any]) -> dict[str, Any]:
@@ -352,6 +411,17 @@ def search_sites(
         )
 
     cleaned_q = q.strip()
+    if cleaned_q:
+        meili_results = _search_meilisearch(cleaned_q, normalized_layer, limit)
+        if meili_results is not None:
+            return {
+                "query": cleaned_q,
+                "layer": normalized_layer,
+                "engine": "meilisearch",
+                "count": len(meili_results),
+                "results": meili_results,
+            }
+
     conditions: list[str] = []
     params: list[Any] = []
 
@@ -406,6 +476,7 @@ def search_sites(
                 return {
                     "query": cleaned_q,
                     "layer": normalized_layer,
+                    "engine": "postgres",
                     "count": len(results),
                     "results": results,
                 }
