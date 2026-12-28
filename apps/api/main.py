@@ -1,7 +1,13 @@
 from __future__ import annotations
 
+import json
 import logging
+import math
 import os
+import re
+import time
+import urllib.error
+import urllib.request
 from typing import Any
 
 import psycopg
@@ -21,6 +27,18 @@ MEILI_URL = os.getenv("MEILI_URL", "http://localhost:7700")
 MEILI_MASTER_KEY = os.getenv("MEILI_MASTER_KEY") or None
 MEILI_INDEX = os.getenv("MEILI_INDEX", "sites")
 MEILI_SEARCH_TIMEOUT_SECONDS = 2
+
+OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434").rstrip("/")
+EMBED_MODEL = os.getenv("EMBED_MODEL", "nomic-embed-text")
+OLLAMA_TIMEOUT_SECONDS = 2.5
+VECTOR_DIM_RE = re.compile(r"vector\((\d+)\)")
+
+RAG_LAYER_FILTERS: dict[str, tuple[str, ...] | None] = {
+    "all": None,
+    "asi_and_epigraphy": ("asi_and_epigraphy", "asi", "layer_1"),
+    "sthala_purana_and_vedic": ("sthala_purana_and_vedic", "purana", "layer_2"),
+    "correlation": ("correlation", "correlations", "scholarly_correlation", "layer_3"),
+}
 
 PUBLIC_SITE_KEYS = (
     "id",
@@ -160,6 +178,124 @@ LAYER_PRESENCE_SQL: dict[str, str] = {
 
 def _escape_like(term: str) -> str:
     return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _format_pgvector(vec: list[float]) -> str:
+    return "[" + ",".join(f"{float(v):.9g}" for v in vec) + "]"
+
+
+def _parse_embedding_vector(raw: Any) -> list[float] | None:
+    if not isinstance(raw, list) or not raw:
+        return None
+    vec: list[float] = []
+    for item in raw:
+        if not isinstance(item, (int, float)):
+            return None
+        val = float(item)
+        if math.isnan(val) or math.isinf(val):
+            return None
+        vec.append(val)
+    return vec
+
+
+def _post_ollama_json(url: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _embed_query_ollama(text: str) -> list[float] | None:
+    deadline = time.monotonic() + OLLAMA_TIMEOUT_SECONDS
+    remaining = max(0.2, deadline - time.monotonic())
+    try:
+        try:
+            payload = _post_ollama_json(
+                f"{OLLAMA_URL}/api/embed",
+                {"model": EMBED_MODEL, "input": text},
+                remaining,
+            )
+            embeddings = payload.get("embeddings")
+            if isinstance(embeddings, list) and embeddings:
+                return _parse_embedding_vector(embeddings[0])
+            return None
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (404, 405):
+                logger.warning("Ollama /api/embed returned HTTP %s; falling back to FTS.", exc.code)
+                return None
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        payload = _post_ollama_json(
+            f"{OLLAMA_URL}/api/embeddings",
+            {"model": EMBED_MODEL, "prompt": text},
+            remaining,
+        )
+        return _parse_embedding_vector(payload.get("embedding"))
+    except Exception as exc:
+        logger.warning(
+            "Ollama embedding unavailable (%s); falling back to PostgreSQL FTS.",
+            type(exc).__name__,
+        )
+        return None
+
+
+def _get_rag_embedding_dim(cur: psycopg.Cursor[Any]) -> int | None:
+    cur.execute(
+        """
+        SELECT format_type(a.atttypid, a.atttypmod)
+        FROM pg_attribute a
+        INNER JOIN pg_class c ON c.oid = a.attrelid
+        WHERE pg_table_is_visible(c.oid)
+          AND c.relname = 'rag_chunks'
+          AND a.attname = 'embedding'
+          AND NOT a.attisdropped
+        LIMIT 1
+        """
+    )
+    row = cur.fetchone()
+    if not row:
+        return None
+    col_type = next(iter(row.values())) if isinstance(row, dict) else row[0]
+    if not isinstance(col_type, str):
+        return None
+    match = VECTOR_DIM_RE.search(col_type)
+    return int(match.group(1)) if match else None
+
+
+def _format_rag_hit(row: dict[str, Any]) -> dict[str, Any]:
+    distance = row.get("distance")
+    score = row.get("score")
+    return {
+        "id": row["id"],
+        "layer_type": row["layer_type"],
+        "content_text": row["content_text"],
+        "metadata": row["metadata"],
+        "score": round(float(score), 6) if score is not None else None,
+        "distance": round(float(distance), 6) if distance is not None else None,
+        "site": {
+            "slug": row["site_slug"],
+            "name_en": row["site_name_en"],
+            "asi_p1371_id": row["asi_p1371_id"],
+            "state": row["site_state"],
+        },
+        "citation": {
+            "id": row["citation_id"],
+            "title": row["citation_title"],
+            "author": row["citation_author"],
+            "publication_year": row["citation_publication_year"],
+            "is_public_domain": bool(row["citation_is_public_domain"]),
+            "source_url": row["citation_source_url"],
+        },
+    }
 
 
 def _search_meilisearch(
@@ -477,6 +613,173 @@ def search_sites(
                     "query": cleaned_q,
                     "layer": normalized_layer,
                     "engine": "postgres",
+                    "count": len(results),
+                    "results": results,
+                }
+    except psycopg.OperationalError as exc:
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
+
+
+@app.get("/rag/search")
+def rag_search(
+    q: str = Query(..., min_length=1, max_length=500),
+    layer: str = Query(default="all", max_length=40),
+    limit: int = Query(default=5, ge=1, le=20),
+) -> dict[str, Any]:
+    cleaned_q = q.strip()
+    if not cleaned_q:
+        raise HTTPException(
+            status_code=400,
+            detail="Query parameter 'q' must be a non-empty string.",
+        )
+
+    normalized_layer = layer.strip().lower()
+    if normalized_layer not in RAG_LAYER_FILTERS:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Invalid layer parameter. Allowed values: all, asi_and_epigraphy, "
+                "sthala_purana_and_vedic, correlation."
+            ),
+        )
+
+    allowed_layers = RAG_LAYER_FILTERS[normalized_layer]
+    layer_sql = "AND LOWER(rc.layer_type) = ANY(%s)" if allowed_layers is not None else ""
+
+    try:
+        with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                # Only consider chunks with a valid linked citation (zero uncited passages).
+                exists_params: list[Any] = []
+                if allowed_layers is not None:
+                    exists_params.append(list(allowed_layers))
+
+                cur.execute(
+                    f"""
+                    SELECT EXISTS (
+                        SELECT 1
+                        FROM rag_chunks rc
+                        INNER JOIN sites s ON s.id = rc.site_id
+                        INNER JOIN citations c ON c.id = rc.citation_id
+                        WHERE rc.citation_id IS NOT NULL
+                          AND rc.embedding IS NOT NULL
+                          {layer_sql}
+                    ) AS has_embeddings
+                    """,
+                    exists_params,
+                )
+                exists_row = cur.fetchone()
+                has_embeddings = bool(exists_row and exists_row["has_embeddings"])
+
+                if has_embeddings:
+                    expected_dim = _get_rag_embedding_dim(cur)
+                    query_vec = _embed_query_ollama(cleaned_q)
+                    if query_vec is not None and (
+                        expected_dim is None or len(query_vec) == expected_dim
+                    ):
+                        vec_literal = _format_pgvector(query_vec)
+                        vec_params: list[Any] = [vec_literal, vec_literal]
+                        if allowed_layers is not None:
+                            vec_params.append(list(allowed_layers))
+                        vec_params.extend([vec_literal, limit])
+
+                        cur.execute(
+                            f"""
+                            SELECT
+                                rc.id::text AS id,
+                                rc.layer_type,
+                                rc.content_text,
+                                rc.metadata_jsonb AS metadata,
+                                (rc.embedding <=> %s::vector) AS distance,
+                                (1 - (rc.embedding <=> %s::vector)) AS score,
+                                s.slug AS site_slug,
+                                s.name_en AS site_name_en,
+                                s.asi_p1371_id,
+                                s.state AS site_state,
+                                c.id::text AS citation_id,
+                                c.source_title AS citation_title,
+                                c.author_or_org AS citation_author,
+                                c.publication_year AS citation_publication_year,
+                                c.is_public_domain AS citation_is_public_domain,
+                                c.url AS citation_source_url
+                            FROM rag_chunks rc
+                            INNER JOIN sites s ON s.id = rc.site_id
+                            INNER JOIN citations c ON c.id = rc.citation_id
+                            WHERE rc.citation_id IS NOT NULL
+                              AND rc.embedding IS NOT NULL
+                              {layer_sql}
+                            ORDER BY rc.embedding <=> %s::vector ASC, rc.id ASC
+                            LIMIT %s
+                            """,
+                            vec_params,
+                        )
+                        results = [_format_rag_hit(row) for row in cur.fetchall()]
+                        return {
+                            "query": cleaned_q,
+                            "layer": normalized_layer,
+                            "engine": "pgvector",
+                            "count": len(results),
+                            "results": results,
+                        }
+                    if query_vec is not None and expected_dim is not None:
+                        logger.warning(
+                            "Query embedding dimension %s != column dimension %s; "
+                            "falling back to PostgreSQL FTS.",
+                            len(query_vec),
+                            expected_dim,
+                        )
+
+                # Fallback: PostgreSQL English full-text search + ILIKE ranking.
+                pattern = f"%{_escape_like(cleaned_q)}%"
+                fts_params: list[Any] = [cleaned_q, pattern, cleaned_q, pattern]
+                if allowed_layers is not None:
+                    fts_params.append(list(allowed_layers))
+                fts_params.append(limit)
+
+                cur.execute(
+                    rf"""
+                    SELECT
+                        rc.id::text AS id,
+                        rc.layer_type,
+                        rc.content_text,
+                        rc.metadata_jsonb AS metadata,
+                        NULL::double precision AS distance,
+                        (
+                            ts_rank_cd(
+                                to_tsvector('english', rc.content_text),
+                                websearch_to_tsquery('english', %s)
+                            )
+                            + CASE WHEN rc.content_text ILIKE %s ESCAPE '\' THEN 0.5 ELSE 0.0 END
+                        ) AS score,
+                        s.slug AS site_slug,
+                        s.name_en AS site_name_en,
+                        s.asi_p1371_id,
+                        s.state AS site_state,
+                        c.id::text AS citation_id,
+                        c.source_title AS citation_title,
+                        c.author_or_org AS citation_author,
+                        c.publication_year AS citation_publication_year,
+                        c.is_public_domain AS citation_is_public_domain,
+                        c.url AS citation_source_url
+                    FROM rag_chunks rc
+                    INNER JOIN sites s ON s.id = rc.site_id
+                    INNER JOIN citations c ON c.id = rc.citation_id
+                    WHERE rc.citation_id IS NOT NULL
+                      AND (
+                          to_tsvector('english', rc.content_text) @@ websearch_to_tsquery('english', %s)
+                          OR rc.content_text ILIKE %s ESCAPE '\'
+                      )
+                      {layer_sql}
+                    ORDER BY score DESC, rc.id ASC
+                    LIMIT %s
+                    """,
+                    fts_params,
+                )
+                results = [_format_rag_hit(row) for row in cur.fetchall()]
+                return {
+                    "query": cleaned_q,
+                    "layer": normalized_layer,
+                    "engine": "postgres_fts",
                     "count": len(results),
                     "results": results,
                 }

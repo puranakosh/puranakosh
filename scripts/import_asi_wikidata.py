@@ -77,6 +77,10 @@ def _escape_sparql_string(value: str) -> str:
     )
 
 
+def _clean_label(value: str) -> str:
+    return re.sub(r"\s+", " ", value.replace("_", " ")).strip()
+
+
 def _slugify(name: str, qid: str) -> str:
     normalized = (
         unicodedata.normalize("NFKD", name)
@@ -244,7 +248,8 @@ def _parse_monuments(
     monuments: list[dict[str, Any]] = []
     for row in bindings:
         entity_uri = _binding_value(row, "monument")
-        name_en = _binding_value(row, "nameEnVal")
+        raw_name_en = _binding_value(row, "nameEnVal")
+        name_en = _clean_label(raw_name_en) if raw_name_en else None
         asi_id = _binding_value(row, "asiIdVal")
         coord_wkt = _binding_value(row, "coordVal")
         if not (entity_uri and name_en and asi_id and coord_wkt):
