@@ -39,7 +39,7 @@ FILTERABLE_ATTRIBUTES = [
 
 
 def _wait_task(client: meilisearch.Client, task_uid: int) -> None:
-    result = client.wait_for_task(task_uid)
+    result = client.wait_for_task(task_uid, timeout_in_ms=30000)
     status = getattr(result, "status", None)
     if status == "failed":
         error = getattr(result, "error", None)
