@@ -89,6 +89,8 @@ type FetchSiteResult =
   | { status: 'offline'; apiBase: string }
   | { status: 'error'; statusCode: number; detail: string };
 
+const WIKIDATA_STUB_TIER = 'Wikidata P1371 (Pending ASI Verification)';
+
 function safeDecodeSlug(raw: string): string {
   try {
     return decodeURIComponent(raw).trim();
@@ -100,6 +102,18 @@ function safeDecodeSlug(raw: string): string {
 function isSafeHttpUrl(url: string | null): url is string {
   if (!url) return false;
   return /^https?:\/\//i.test(url.trim());
+}
+
+function formatCoordinates(latitude: number, longitude: number): string {
+  const latDir = latitude >= 0 ? 'N' : 'S';
+  const lonDir = longitude >= 0 ? 'E' : 'W';
+  return `${Math.abs(latitude).toFixed(4)}° ${latDir}, ${Math.abs(longitude).toFixed(4)}° ${lonDir}`;
+}
+
+function buildOpenStreetMapUrl(latitude: number, longitude: number): string {
+  const lat = latitude.toFixed(6);
+  const lon = longitude.toFixed(6);
+  return `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=15/${lat}/${lon}`;
 }
 
 function formatSlugTitle(slug: string): string {
@@ -355,13 +369,29 @@ async function SiteEncyclopediaContent({ params }: SitePageProps) {
 
   const { site, asi_and_epigraphy, sthala_purana_and_vedic, correlations, citations } =
     result.data;
-  const citationMap = new Map(citations.map((c) => [c.id, c]));
-  const beats = buildStoryBeats(
-    asi_and_epigraphy,
-    sthala_purana_and_vedic,
-    correlations,
-    citationMap
+  const hasDeepAsiRecord = asi_and_epigraphy.asi_records.some(
+    (rec) => (rec.verification_tier ?? '').trim() !== WIKIDATA_STUB_TIER
   );
+  const isRegistryStub =
+    !hasDeepAsiRecord &&
+    asi_and_epigraphy.inscriptions.length === 0 &&
+    sthala_purana_and_vedic.sthala_puranas.length === 0 &&
+    sthala_purana_and_vedic.vedic_puranic_links.length === 0 &&
+    correlations.length === 0;
+  const citationMap = new Map(citations.map((c) => [c.id, c]));
+  const beats = isRegistryStub
+    ? []
+    : buildStoryBeats(
+        asi_and_epigraphy,
+        sthala_purana_and_vedic,
+        correlations,
+        citationMap
+      );
+  const hasCoordinates = site.latitude !== null && site.longitude !== null;
+  const osmUrl =
+    site.latitude !== null && site.longitude !== null
+      ? buildOpenStreetMapUrl(site.latitude, site.longitude)
+      : null;
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
@@ -387,20 +417,114 @@ async function SiteEncyclopediaContent({ params }: SitePageProps) {
             Style: {site.architectural_style}
           </span>
         )}
-        {site.latitude !== null && site.longitude !== null && (
+        {hasCoordinates && site.latitude !== null && site.longitude !== null && (
           <span className="rounded-full border border-white/15 bg-slate-900/70 px-3 py-1 font-mono text-[11px] text-slate-300">
-            {site.latitude.toFixed(4)}° N, {site.longitude.toFixed(4)}° E
+            {formatCoordinates(site.latitude, site.longitude)}
           </span>
         )}
       </div>
 
-      {/* Visual Story Mode */}
-      <StoryBeatStepper
-        siteName={site.name_en}
-        latitude={site.latitude}
-        longitude={site.longitude}
-        beats={beats}
-      />
+      {/* Registry Stub Banner (Wikidata P1371 imports pending deep 3-layer research) */}
+      {isRegistryStub && (
+        <section
+          aria-label="ASI Monument Registry Stub"
+          className="space-y-5 rounded-2xl border border-amber-400/30 bg-slate-950/80 p-6"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="space-y-2">
+              <span className="inline-block rounded-full border border-amber-400/35 bg-amber-500/15 px-3 py-0.5 text-xs font-medium text-amber-200">
+                CC0 Registry Metadata
+              </span>
+              <h2 className="text-lg font-semibold text-amber-50">
+                ASI Monument Registry Stub
+              </h2>
+              <p className="max-w-3xl text-sm leading-relaxed text-slate-300">
+                Indexed from Wikidata P1371 (CC0). Deep ASI epigraphy, Sthala Purana, and Layer 3 correlation research are pending scholarly curation.
+              </p>
+            </div>
+            <Link
+              href="/explore?has_deep_records=true"
+              className="shrink-0 rounded-full bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-amber-400"
+            >
+              Browse Full 3-Layer Archives
+            </Link>
+          </div>
+
+          <dl className="grid gap-3 border-t border-white/10 pt-4 text-xs sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-xl border border-white/10 bg-slate-900/60 p-3">
+              <dt className="text-[11px] uppercase tracking-[0.12em] text-slate-400">
+                ASI P1371 ID
+              </dt>
+              <dd className="mt-1 font-mono text-sm font-medium text-sky-200">
+                {site.asi_p1371_id ?? 'Pending'}
+              </dd>
+            </div>
+            <div className="rounded-xl border border-white/10 bg-slate-900/60 p-3">
+              <dt className="text-[11px] uppercase tracking-[0.12em] text-slate-400">
+                Location
+              </dt>
+              <dd className="mt-1 text-sm font-medium text-slate-100">
+                {site.district}, {site.state}
+              </dd>
+            </div>
+            <div className="rounded-xl border border-white/10 bg-slate-900/60 p-3">
+              <dt className="text-[11px] uppercase tracking-[0.12em] text-slate-400">
+                Protection Status
+              </dt>
+              <dd className="mt-1 text-sm font-medium text-slate-100">
+                {site.protection_status
+                  ? site.protection_status.replace(/_/g, ' ')
+                  : 'Unspecified'}
+              </dd>
+            </div>
+            <div className="rounded-xl border border-white/10 bg-slate-900/60 p-3">
+              <dt className="text-[11px] uppercase tracking-[0.12em] text-slate-400">
+                Coordinates
+              </dt>
+              <dd className="mt-1 space-y-1">
+                {site.latitude !== null && site.longitude !== null && osmUrl ? (
+                  <>
+                    <p className="font-mono text-xs text-slate-100">
+                      {formatCoordinates(site.latitude, site.longitude)}
+                    </p>
+                    <a
+                      href={osmUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-block text-xs font-medium text-amber-300 underline underline-offset-4 hover:text-amber-200"
+                    >
+                      View on OpenStreetMap
+                    </a>
+                  </>
+                ) : (
+                  <p className="text-sm text-slate-400">Not recorded</p>
+                )}
+              </dd>
+            </div>
+          </dl>
+
+          <p className="text-xs text-slate-400">
+            Visual Story Mode is unavailable until deep Layer 1 and Layer 2 research records are curated for this monument.{' '}
+            <Link
+              href="/explore"
+              className="text-amber-200 underline underline-offset-4 hover:text-amber-100"
+            >
+              Explore all indexed monuments
+            </Link>
+            .
+          </p>
+        </section>
+      )}
+
+      {/* Visual Story Mode (hidden for Wikidata metadata-only stub monuments) */}
+      {!isRegistryStub && (
+        <StoryBeatStepper
+          siteName={site.name_en}
+          latitude={site.latitude}
+          longitude={site.longitude}
+          beats={beats}
+        />
+      )}
 
       {/* Strict Split: Layer 1 (Empirical) vs Layer 2 (Traditional) */}
       <section className="grid gap-6 lg:grid-cols-2">

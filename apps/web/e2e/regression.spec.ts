@@ -240,4 +240,70 @@ test.describe('Puranakosh v1.0 Regression Suite', () => {
       page.getByRole('heading', { level: 1, name: /Konark Sun Temple/i })
     ).toBeVisible();
   });
+
+  test('Wikidata stub monument renders registry stub banner, OSM link, and no console errors', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    const consoleErrors: string[] = [];
+
+    page.on('pageerror', (err) => {
+      pageErrors.push(err.message);
+    });
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') {
+        consoleErrors.push(msg.text());
+      }
+    });
+
+    await page.goto('/explore');
+
+    const stubCard = page
+      .locator('section[aria-label="Monument results"] a[href^="/sites/"]')
+      .filter({ hasNotText: 'Full 3-Layer Record' })
+      .first();
+    await expect(stubCard).toBeVisible({ timeout: 10_000 });
+
+    const stubHref = await stubCard.getAttribute('href');
+    expect(stubHref).toBeTruthy();
+    await stubCard.click();
+
+    await page.waitForURL(`**${stubHref}`, { timeout: 10_000 });
+
+    const stubBanner = page.getByRole('region', {
+      name: 'ASI Monument Registry Stub',
+    });
+    await expect(stubBanner).toBeVisible();
+    await expect(
+      stubBanner.getByRole('heading', {
+        level: 2,
+        name: 'ASI Monument Registry Stub',
+      })
+    ).toBeVisible();
+    await expect(
+      stubBanner.getByText(/Indexed from Wikidata P1371 \(CC0\)/)
+    ).toBeVisible();
+
+    const osmLink = stubBanner.locator(
+      'a[href^="https://www.openstreetmap.org/?mlat="]'
+    );
+    await expect(osmLink).toBeVisible();
+    const osmHref = await osmLink.getAttribute('href');
+    expect(osmHref).toMatch(
+      /^https:\/\/www\.openstreetmap\.org\/\?mlat=-?\d+\.\d+&mlon=-?\d+\.\d+#map=15\/-?\d+\.\d+\/-?\d+\.\d+$/
+    );
+
+    await expect(
+      stubBanner.locator('a[href="/explore?has_deep_records=true"]')
+    ).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: /Visual Story Mode/i })
+    ).toHaveCount(0);
+
+    expect(pageErrors, `Unexpected page errors: ${pageErrors.join(' | ')}`).toEqual([]);
+    expect(
+      consoleErrors,
+      `Unexpected console errors: ${consoleErrors.join(' | ')}`
+    ).toEqual([]);
+  });
 });
