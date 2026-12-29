@@ -202,4 +202,42 @@ test.describe('Puranakosh v1.0 Regression Suite', () => {
       page.getByRole('button', { name: 'Ask Archive (RAG)' })
     ).toBeVisible();
   });
+
+  test('Monument Explorer (/explore) filters to Odisha and links to Konark', async ({
+    page,
+  }) => {
+    await page.goto('/explore');
+
+    await expect(
+      page.getByRole('heading', { level: 1, name: /Monument Explorer/i })
+    ).toBeVisible();
+
+    const stateFilters = page.getByRole('group', {
+      name: 'Filter monuments by state',
+    });
+    await expect(stateFilters).toBeVisible();
+    await expect(
+      stateFilters.getByRole('button', { name: /^All \(\d+\)$/ })
+    ).toBeVisible({ timeout: 10_000 });
+
+    const odishaPill = stateFilters.getByRole('button', {
+      name: /^Odisha \(\d+\)$/,
+    });
+    await expect(odishaPill).toBeVisible();
+    await odishaPill.click();
+    await expect(odishaPill).toHaveAttribute('aria-pressed', 'true');
+    await expect(page).toHaveURL(/state=Odisha/);
+
+    const konarkLink = page
+      .locator('a[href="/sites/konark-sun-temple"]')
+      .first();
+    await expect(konarkLink).toBeVisible({ timeout: 10_000 });
+    await expect(konarkLink.getByText('Full 3-Layer Record')).toBeVisible();
+    await konarkLink.click();
+
+    await page.waitForURL('**/sites/konark-sun-temple', { timeout: 10_000 });
+    await expect(
+      page.getByRole('heading', { level: 1, name: /Konark Sun Temple/i })
+    ).toBeVisible();
+  });
 });

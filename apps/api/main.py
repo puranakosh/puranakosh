@@ -175,6 +175,21 @@ LAYER_PRESENCE_SQL: dict[str, str] = {
     )""",
 }
 
+# Wikidata bulk imports seed a stub `asi_records` row with verification_tier =
+# 'Wikidata P1371 (Pending ASI Verification)'. Exclude those stubs when
+# identifying deep 3-layer archives (e.g., Lepakshi, Konark).
+DEEP_RECORDS_SQL = """(
+    EXISTS (
+        SELECT 1 FROM asi_records ar
+        WHERE ar.site_id = s.id
+          AND COALESCE(ar.verification_tier, '') <> 'Wikidata P1371 (Pending ASI Verification)'
+    )
+    OR EXISTS (
+        SELECT 1 FROM sthala_puranas sp
+        WHERE sp.site_id = s.id
+    )
+)"""
+
 
 def _escape_like(term: str) -> str:
     return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -367,6 +382,91 @@ def _enrich_citation(row: dict[str, Any]) -> dict[str, Any]:
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "service": "puranakosh-api"}
+
+
+@app.get("/sites")
+def list_sites(
+    state: str | None = Query(default=None, max_length=100),
+    has_deep_records: bool | None = Query(default=None),
+    limit: int = Query(default=24, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> dict[str, Any]:
+    cleaned_state = state.strip() if state else ""
+    conditions: list[str] = []
+    params: list[Any] = []
+
+    if cleaned_state:
+        conditions.append("LOWER(s.state) = LOWER(%s)")
+        params.append(cleaned_state)
+
+    if has_deep_records is True:
+        conditions.append(DEEP_RECORDS_SQL)
+    elif has_deep_records is False:
+        conditions.append(f"NOT {DEEP_RECORDS_SQL}")
+
+    where_sql = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+
+    try:
+        with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT state, COUNT(*)::int AS count
+                    FROM sites
+                    GROUP BY state
+                    ORDER BY count DESC, state ASC
+                    """
+                )
+                states = [
+                    {"state": row["state"], "count": int(row["count"])}
+                    for row in cur.fetchall()
+                ]
+
+                cur.execute(
+                    f"""
+                    SELECT COUNT(*)::int AS total
+                    FROM sites s
+                    {where_sql}
+                    """,
+                    params,
+                )
+                total_row = cur.fetchone()
+                total = int(total_row["total"]) if total_row else 0
+
+                cur.execute(
+                    f"""
+                    SELECT
+                        s.id::text AS id,
+                        s.slug,
+                        s.name_en,
+                        s.name_local,
+                        s.asi_p1371_id,
+                        s.state,
+                        s.district,
+                        s.protection_status,
+                        s.architectural_style,
+                        {DEEP_RECORDS_SQL} AS has_deep_records
+                    FROM sites s
+                    {where_sql}
+                    ORDER BY has_deep_records DESC, LOWER(s.name_en) ASC, s.id ASC
+                    LIMIT %s OFFSET %s
+                    """,
+                    [*params, limit, offset],
+                )
+                results = [
+                    {**row, "has_deep_records": bool(row["has_deep_records"])}
+                    for row in cur.fetchall()
+                ]
+
+                return {
+                    "total": total,
+                    "limit": limit,
+                    "offset": offset,
+                    "states": states,
+                    "results": results,
+                }
+    except psycopg.OperationalError as exc:
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
 
 
 @app.get("/sites/{slug}")
