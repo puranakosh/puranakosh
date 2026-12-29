@@ -469,6 +469,85 @@ def list_sites(
         raise HTTPException(status_code=503, detail="Database unavailable") from exc
 
 
+@app.get("/sites/map")
+def get_sites_map(
+    state: str | None = Query(default=None, max_length=100),
+    has_deep_records: bool | None = Query(default=None),
+) -> dict[str, Any]:
+    cleaned_state = state.strip() if state else ""
+    conditions: list[str] = ["s.geom IS NOT NULL"]
+    params: list[Any] = []
+
+    if cleaned_state:
+        conditions.append("LOWER(s.state) = LOWER(%s)")
+        params.append(cleaned_state)
+
+    if has_deep_records is True:
+        conditions.append(DEEP_RECORDS_SQL)
+    elif has_deep_records is False:
+        conditions.append(f"NOT {DEEP_RECORDS_SQL}")
+
+    where_sql = f"WHERE {' AND '.join(conditions)}"
+
+    try:
+        with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT state, COUNT(*)::int AS count
+                    FROM sites
+                    WHERE geom IS NOT NULL
+                    GROUP BY state
+                    ORDER BY count DESC, state ASC
+                    """
+                )
+                states = [
+                    {"state": row["state"], "count": int(row["count"])}
+                    for row in cur.fetchall()
+                ]
+
+                cur.execute(
+                    f"""
+                    SELECT
+                        s.slug,
+                        s.name_en,
+                        s.name_local,
+                        s.state,
+                        s.district,
+                        s.asi_p1371_id,
+                        ST_Y(s.geom) AS latitude,
+                        ST_X(s.geom) AS longitude,
+                        {DEEP_RECORDS_SQL} AS has_deep_records
+                    FROM sites s
+                    {where_sql}
+                    ORDER BY has_deep_records DESC, LOWER(s.name_en) ASC, s.id ASC
+                    """,
+                    params,
+                )
+                points = [
+                    {
+                        "slug": row["slug"],
+                        "name_en": row["name_en"],
+                        "name_local": row["name_local"],
+                        "state": row["state"],
+                        "district": row["district"],
+                        "asi_p1371_id": row["asi_p1371_id"],
+                        "latitude": float(row["latitude"]),
+                        "longitude": float(row["longitude"]),
+                        "has_deep_records": bool(row["has_deep_records"]),
+                    }
+                    for row in cur.fetchall()
+                ]
+
+                return {
+                    "count": len(points),
+                    "states": states,
+                    "points": points,
+                }
+    except psycopg.OperationalError as exc:
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
+
+
 @app.get("/sites/{slug}")
 def get_site(slug: str) -> dict[str, Any]:
     try:

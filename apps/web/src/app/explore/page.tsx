@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Layers,
+  Map as MapIcon,
   MapPin,
   Moon,
   Sun,
@@ -227,6 +228,17 @@ function ExploreContent() {
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             Search Home
+          </Link>
+          <Link
+            href="/map"
+            className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-medium backdrop-blur-md transition ${
+              isCosmic
+                ? 'border-amber-300/30 bg-amber-400/10 text-amber-100 hover:bg-amber-400/20'
+                : 'border-amber-800/30 bg-amber-50 text-amber-950 hover:bg-amber-100'
+            }`}
+          >
+            <MapIcon className="h-3.5 w-3.5" />
+            Heritage Atlas
           </Link>
         </div>
 

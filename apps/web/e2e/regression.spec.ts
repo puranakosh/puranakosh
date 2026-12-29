@@ -306,4 +306,58 @@ test.describe('Puranakosh v1.0 Regression Suite', () => {
       `Unexpected console errors: ${consoleErrors.join(' | ')}`
     ).toEqual([]);
   });
+
+  test('Heritage Atlas (/map) renders Leaflet map, plotted count, and deep-archive toggle', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    const consoleErrors: string[] = [];
+
+    page.on('pageerror', (err) => {
+      pageErrors.push(err.message);
+    });
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') {
+        consoleErrors.push(msg.text());
+      }
+    });
+
+    await page.goto('/map');
+
+    await expect(
+      page.getByRole('heading', { level: 1, name: /Heritage Atlas/i })
+    ).toBeVisible();
+
+    const leafletContainer = page.locator('.leaflet-container');
+    await expect(leafletContainer).toBeVisible({ timeout: 10_000 });
+
+    const countBadge = page.getByText(/^\d+\s+monuments?\s+plotted$/);
+    await expect(countBadge).toBeVisible({ timeout: 10_000 });
+    const initialCountText = await countBadge.innerText();
+    const initialCount = Number.parseInt(initialCountText, 10);
+    expect(initialCount).toBeGreaterThan(0);
+
+    const deepToggle = page.getByRole('button', {
+      name: 'Deep 3-Layer Archives Only',
+    });
+    await expect(deepToggle).toBeVisible();
+    await expect(deepToggle).toHaveAttribute('aria-pressed', 'false');
+    await deepToggle.click();
+
+    await expect(deepToggle).toHaveAttribute('aria-pressed', 'true');
+    await expect(page).toHaveURL(/has_deep_records=true/);
+    await expect(countBadge).toBeVisible({ timeout: 10_000 });
+    await expect
+      .poll(async () => Number.parseInt(await countBadge.innerText(), 10))
+      .toBeGreaterThan(0);
+    await expect
+      .poll(async () => Number.parseInt(await countBadge.innerText(), 10))
+      .toBeLessThan(initialCount);
+
+    expect(pageErrors, `Unexpected page errors: ${pageErrors.join(' | ')}`).toEqual([]);
+    expect(
+      consoleErrors,
+      `Unexpected console errors: ${consoleErrors.join(' | ')}`
+    ).toEqual([]);
+  });
 });

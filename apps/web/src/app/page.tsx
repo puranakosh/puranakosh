@@ -15,6 +15,7 @@ import {
   UserCheck,
   ExternalLink,
   Compass,
+  Map as MapIcon,
 } from 'lucide-react';
 import { CosmicCanvas } from '@/components/CosmicCanvas';
 import { AmbientAudioToggle } from '@/components/AmbientAudioProvider';
@@ -577,6 +578,17 @@ export default function HomePage() {
             >
               <Compass className="h-3.5 w-3.5" />
               Explore Archive (525 Sites)
+            </Link>
+            <Link
+              href="/map"
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 opacity-85 transition hover:opacity-100 ${
+                isCosmic
+                  ? 'border-amber-300/25 bg-slate-900/50 text-amber-100 hover:border-amber-300/50'
+                  : 'border-stone-400/50 bg-white/75 text-stone-800 hover:bg-white'
+              }`}
+            >
+              <MapIcon className="h-3.5 w-3.5" />
+              Heritage Atlas
             </Link>
           </div>
         </div>
