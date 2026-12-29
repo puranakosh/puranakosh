@@ -57,6 +57,21 @@ STATE_ASI_PREFIX_MAP: dict[str, str] = {
     "Delhi": "N-DL-",
 }
 
+STATE_LOCAL_LANG_MAP: dict[str, str] = {
+    "Andhra Pradesh": "te",
+    "Telangana": "te",
+    "Karnataka": "kn",
+    "Tamil Nadu": "ta",
+    "Kerala": "ml",
+    "Maharashtra": "mr",
+    "Rajasthan": "hi",
+    "Uttar Pradesh": "hi",
+    "Madhya Pradesh": "hi",
+    "Gujarat": "gu",
+    "Odisha": "or",
+    "Delhi": "hi",
+}
+
 
 def _resolve_state_prefix(state: str | None) -> tuple[str, str] | None:
     if not state:
@@ -65,6 +80,25 @@ def _resolve_state_prefix(state: str | None) -> tuple[str, str] | None:
     for canonical, prefix in STATE_ASI_PREFIX_MAP.items():
         if canonical.lower() == needle:
             return canonical, prefix
+    return None
+
+
+def _resolve_state_local_lang(state: str | None) -> str | None:
+    if not state:
+        return None
+    needle = state.strip().lower()
+    for canonical, lang in STATE_LOCAL_LANG_MAP.items():
+        if canonical.lower() == needle:
+            return lang
+    return None
+
+
+def _resolve_lang_from_asi_id(asi_id: str | None) -> str | None:
+    if not asi_id:
+        return None
+    for canonical, prefix in STATE_ASI_PREFIX_MAP.items():
+        if asi_id.startswith(prefix):
+            return STATE_LOCAL_LANG_MAP.get(canonical)
     return None
 
 
@@ -106,14 +140,26 @@ def _parse_point(wkt: str) -> tuple[float, float] | None:
 def _build_sparql(state: str | None, batch_limit: int, offset: int) -> str:
     resolved_prefix = _resolve_state_prefix(state)
     if resolved_prefix is not None:
-        _, prefix = resolved_prefix
+        canonical_state, prefix = resolved_prefix
         escaped_prefix = _escape_sparql_string(prefix)
+        local_lang = STATE_LOCAL_LANG_MAP.get(canonical_state)
+        if local_lang:
+            escaped_lang = _escape_sparql_string(local_lang)
+            local_label_select = "  (SAMPLE(?localLabel) AS ?localLabelVal)\n"
+            local_label_block = (
+                "\n  OPTIONAL {\n"
+                "    ?monument rdfs:label ?localLabel .\n"
+                f'    FILTER(LANG(?localLabel) = "{escaped_lang}")\n'
+                "  }"
+            )
+        else:
+            local_label_select = ""
+            local_label_block = ""
         return f"""
 SELECT
   ?monument
   (SAMPLE(?nameEn) AS ?nameEnVal)
-  (SAMPLE(?localLabel) AS ?localLabelVal)
-  (SAMPLE(?asiId) AS ?asiIdVal)
+{local_label_select}  (SAMPLE(?asiId) AS ?asiIdVal)
   (SAMPLE(?coord) AS ?coordVal)
   (SAMPLE(?districtLabel) AS ?districtVal)
 WHERE {{
@@ -127,11 +173,7 @@ WHERE {{
     ?monument wdt:P131 ?loc .
     ?loc rdfs:label ?districtLabel .
     FILTER(LANG(?districtLabel) = "en")
-  }}
-  OPTIONAL {{
-    ?monument rdfs:label ?localLabel .
-    FILTER(LANG(?localLabel) IN ("te", "ta", "kn", "ml", "hi", "mr", "bn", "gu", "or", "pa", "sa"))
-  }}
+  }}{local_label_block}
 }}
 GROUP BY ?monument
 ORDER BY ?monument
@@ -148,6 +190,8 @@ OFFSET {offset}
             "             rdfs:label ?stateLabel .\n"
             f'  FILTER(LANG(?stateLabel) = "en" && LCASE(STR(?stateLabel)) = "{escaped_state}")'
         )
+        local_label_select = ""
+        local_label_block = ""
     else:
         state_block = (
             "  OPTIONAL {\n"
@@ -158,13 +202,29 @@ OFFSET {offset}
             '    FILTER(LANG(?stateLabel) = "en")\n'
             "  }"
         )
+        mapping_rows = "\n".join(
+            f'      ("{_escape_sparql_string(prefix)}" '
+            f'"{_escape_sparql_string(STATE_LOCAL_LANG_MAP[canonical])}")'
+            for canonical, prefix in STATE_ASI_PREFIX_MAP.items()
+            if canonical in STATE_LOCAL_LANG_MAP
+        )
+        local_label_select = "  (SAMPLE(?localLabel) AS ?localLabelVal)\n"
+        local_label_block = (
+            "\n  OPTIONAL {\n"
+            "    VALUES (?statePrefix ?targetLang) {\n"
+            f"{mapping_rows}\n"
+            "    }\n"
+            "    FILTER(STRSTARTS(?asiId, ?statePrefix))\n"
+            "    ?monument rdfs:label ?localLabel .\n"
+            "    FILTER(LANG(?localLabel) = ?targetLang)\n"
+            "  }"
+        )
 
     return f"""
 SELECT
   ?monument
   (SAMPLE(?nameEn) AS ?nameEnVal)
-  (SAMPLE(?localLabel) AS ?localLabelVal)
-  (SAMPLE(?asiId) AS ?asiIdVal)
+{local_label_select}  (SAMPLE(?asiId) AS ?asiIdVal)
   (SAMPLE(?coord) AS ?coordVal)
   (SAMPLE(?stateLabel) AS ?stateVal)
   (SAMPLE(?districtLabel) AS ?districtVal)
@@ -181,11 +241,7 @@ WHERE {{
     ?districtItem wdt:P31 wd:Q1149652 ;
                   rdfs:label ?districtLabel .
     FILTER(LANG(?districtLabel) = "en")
-  }}
-  OPTIONAL {{
-    ?monument rdfs:label ?localLabel .
-    FILTER(LANG(?localLabel) IN ("te", "ta", "kn", "ml", "hi", "mr", "bn", "gu", "or", "pa", "sa"))
-  }}
+  }}{local_label_block}
 }}
 GROUP BY ?monument
 ORDER BY ?monument
@@ -239,6 +295,16 @@ def _binding_value(binding: dict[str, Any], key: str) -> str | None:
     return None
 
 
+def _binding_lang(binding: dict[str, Any], key: str) -> str | None:
+    node = binding.get(key)
+    if not isinstance(node, dict):
+        return None
+    lang = node.get("xml:lang")
+    if isinstance(lang, str) and lang.strip():
+        return lang.strip().lower()
+    return None
+
+
 def _parse_monuments(
     bindings: list[dict[str, Any]],
     requested_state: str | None,
@@ -273,7 +339,18 @@ def _parse_monuments(
             or "Unspecified"
         )
         district_name = _binding_value(row, "districtVal") or "Unspecified"
+        expected_lang = (
+            _resolve_state_local_lang(mapped_state)
+            or _resolve_lang_from_asi_id(asi_id)
+            or _resolve_state_local_lang(state_name)
+        )
         local_label = _binding_value(row, "localLabelVal")
+        local_lang = _binding_lang(row, "localLabelVal")
+        if local_label and (
+            expected_lang is None
+            or (local_lang is not None and local_lang != expected_lang)
+        ):
+            local_label = None
 
         monuments.append(
             {
@@ -326,8 +403,10 @@ def _make_disambiguated_slug(base_slug: str, qid: str) -> str:
 def _import_into_postgres(
     database_url: str,
     monuments: list[dict[str, Any]],
-) -> tuple[int, int]:
+    update_local_names: bool = False,
+) -> tuple[int, int, int]:
     inserted = 0
+    updated = 0
     skipped = 0
 
     with psycopg.connect(database_url) as conn:
@@ -336,25 +415,6 @@ def _import_into_postgres(
                 qid = item["qid"]
                 asi_id = item["asi_p1371_id"]
                 wikidata_url = f"https://www.wikidata.org/wiki/{qid}"
-
-                # Skip if a monument with the same ASI P1371 ID already exists (e.g. hand-seeded Lepakshi).
-                cur.execute(
-                    "SELECT id FROM sites WHERE asi_p1371_id = %s LIMIT 1",
-                    (asi_id,),
-                )
-                if cur.fetchone():
-                    skipped += 1
-                    continue
-
-                # Avoid colliding on identical English names from distinct monuments.
-                slug = item["slug"]
-                cur.execute(
-                    "SELECT asi_p1371_id FROM sites WHERE slug = %s LIMIT 1",
-                    (slug,),
-                )
-                existing = cur.fetchone()
-                if existing and existing[0] != asi_id:
-                    slug = _make_disambiguated_slug(slug, qid)
 
                 site_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{wikidata_url}#site"))
                 citation_id = str(
@@ -367,44 +427,121 @@ def _import_into_postgres(
                     uuid.uuid5(uuid.NAMESPACE_URL, f"{wikidata_url}#metadata_chunk")
                 )
 
+                # Check if a monument with the same ASI P1371 ID (or deterministic site UUID)
+                # already exists (e.g. hand-seeded Lepakshi or a previously imported Wikidata row).
                 cur.execute(
-                    """
-                    INSERT INTO sites (
-                        id,
-                        slug,
-                        name_en,
-                        name_local,
-                        asi_p1371_id,
-                        state,
-                        district,
-                        geom,
-                        protection_status,
-                        architectural_style
-                    )
-                    VALUES (
-                        %s, %s, %s, %s, %s, %s, %s,
-                        ST_SetSRID(ST_MakePoint(%s, %s), 4326),
-                        'ASI_PROTECTED',
-                        NULL
-                    )
-                    ON CONFLICT (slug) DO NOTHING
-                    RETURNING id
-                    """,
-                    (
-                        site_id,
-                        slug,
-                        item["name_en"],
-                        item["name_local"],
-                        asi_id,
-                        item["state"],
-                        item["district"],
-                        item["longitude"],
-                        item["latitude"],
-                    ),
+                    "SELECT slug FROM sites WHERE asi_p1371_id = %s LIMIT 1",
+                    (asi_id,),
                 )
+                existing_row = cur.fetchone()
+                if not existing_row:
+                    cur.execute(
+                        "SELECT slug FROM sites WHERE id = %s LIMIT 1",
+                        (site_id,),
+                    )
+                    existing_row = cur.fetchone()
+
+                if existing_row and not update_local_names:
+                    skipped += 1
+                    continue
+
+                if existing_row:
+                    slug = existing_row[0]
+                    # Avoid colliding on sites_pkey before ON CONFLICT (slug) DO UPDATE runs.
+                    insert_site_id = str(uuid.uuid4())
+                else:
+                    insert_site_id = site_id
+                    # Avoid colliding on identical English names from distinct monuments.
+                    slug = item["slug"]
+                    cur.execute(
+                        "SELECT asi_p1371_id FROM sites WHERE slug = %s LIMIT 1",
+                        (slug,),
+                    )
+                    existing = cur.fetchone()
+                    if existing and existing[0] != asi_id:
+                        slug = _make_disambiguated_slug(slug, qid)
+
+                if update_local_names:
+                    cur.execute(
+                        """
+                        INSERT INTO sites (
+                            id,
+                            slug,
+                            name_en,
+                            name_local,
+                            asi_p1371_id,
+                            state,
+                            district,
+                            geom,
+                            protection_status,
+                            architectural_style
+                        )
+                        VALUES (
+                            %s, %s, %s, %s, %s, %s, %s,
+                            ST_SetSRID(ST_MakePoint(%s, %s), 4326),
+                            'ASI_PROTECTED',
+                            NULL
+                        )
+                        ON CONFLICT (slug) DO UPDATE
+                        SET name_local = EXCLUDED.name_local
+                        WHERE sites.slug <> 'lepakshi-veerabhadra-temple'
+                        RETURNING id
+                        """,
+                        (
+                            insert_site_id,
+                            slug,
+                            item["name_en"],
+                            item["name_local"],
+                            asi_id,
+                            item["state"],
+                            item["district"],
+                            item["longitude"],
+                            item["latitude"],
+                        ),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        INSERT INTO sites (
+                            id,
+                            slug,
+                            name_en,
+                            name_local,
+                            asi_p1371_id,
+                            state,
+                            district,
+                            geom,
+                            protection_status,
+                            architectural_style
+                        )
+                        VALUES (
+                            %s, %s, %s, %s, %s, %s, %s,
+                            ST_SetSRID(ST_MakePoint(%s, %s), 4326),
+                            'ASI_PROTECTED',
+                            NULL
+                        )
+                        ON CONFLICT (slug) DO NOTHING
+                        RETURNING id
+                        """,
+                        (
+                            insert_site_id,
+                            slug,
+                            item["name_en"],
+                            item["name_local"],
+                            asi_id,
+                            item["state"],
+                            item["district"],
+                            item["longitude"],
+                            item["latitude"],
+                        ),
+                    )
                 created_row = cur.fetchone()
                 if not created_row:
                     skipped += 1
+                    continue
+
+                if existing_row is not None:
+                    updated += 1
                     continue
 
                 resolved_site_id = str(created_row[0])
@@ -501,7 +638,7 @@ def _import_into_postgres(
 
         conn.commit()
 
-    return inserted, skipped
+    return inserted, updated, skipped
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -525,6 +662,14 @@ def main(argv: list[str] | None = None) -> int:
         help="Fetch and display parsed monuments without writing to PostgreSQL.",
     )
     parser.add_argument(
+        "--update-local-names",
+        action="store_true",
+        help=(
+            "Update existing sites' name_local on conflict (excluding "
+            "lepakshi-veerabhadra-temple) instead of skipping existing rows."
+        ),
+    )
+    parser.add_argument(
         "--database-url",
         default=DEFAULT_DATABASE_URL,
         help="PostgreSQL connection URL (defaults to DATABASE_URL env or localhost:5433).",
@@ -542,13 +687,27 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 f"[DRY-RUN] {item['qid']} | {item['asi_p1371_id']} | "
                 f"{item['slug']} | {item['name_en']} | "
+                f"local={item['name_local'] or 'NULL'} | "
                 f"{item['district']}, {item['state']} | "
                 f"({item['latitude']:.4f}, {item['longitude']:.4f})"
             )
         return 0
 
-    inserted, skipped = _import_into_postgres(args.database_url, monuments)
-    print(f"Import complete: {inserted} inserted, {skipped} skipped (already present).")
+    inserted, updated, skipped = _import_into_postgres(
+        args.database_url,
+        monuments,
+        update_local_names=args.update_local_names,
+    )
+    if args.update_local_names:
+        print(
+            f"Import complete: {inserted} inserted, {updated} updated, "
+            f"{skipped} skipped (already present or protected)."
+        )
+    else:
+        print(
+            f"Import complete: {inserted} inserted, {skipped} skipped "
+            "(already present)."
+        )
     return 0
 
 
