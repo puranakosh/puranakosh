@@ -908,57 +908,84 @@ def rag_search(
                             expected_dim,
                         )
 
-                # Fallback: PostgreSQL English full-text search + ILIKE ranking.
-                pattern = f"%{_escape_like(cleaned_q)}%"
-                fts_params: list[Any] = [cleaned_q, pattern, cleaned_q, pattern]
-                if allowed_layers is not None:
-                    fts_params.append(list(allowed_layers))
-                fts_params.append(limit)
+                # Fallback: Weighted PostgreSQL FTS across site metadata + citations + chunk text,
+                # with conversational stop-word stripping and automatic OR-query fallback.
+                import re
 
-                cur.execute(
-                    rf"""
-                    SELECT
-                        rc.id::text AS id,
-                        rc.layer_type,
-                        rc.content_text,
-                        rc.metadata_jsonb AS metadata,
-                        NULL::double precision AS distance,
-                        (
-                            ts_rank_cd(
-                                to_tsvector('english', rc.content_text),
-                                websearch_to_tsquery('english', %s)
-                            )
-                            + CASE WHEN rc.content_text ILIKE %s ESCAPE '\' THEN 0.5 ELSE 0.0 END
-                        ) AS score,
-                        s.slug AS site_slug,
-                        s.name_en AS site_name_en,
-                        s.asi_p1371_id,
-                        s.state AS site_state,
-                        c.id::text AS citation_id,
-                        c.source_title AS citation_title,
-                        c.author_or_org AS citation_author,
-                        c.publication_year AS citation_publication_year,
-                        c.is_public_domain AS citation_is_public_domain,
-                        c.url AS citation_source_url
-                    FROM rag_chunks rc
-                    INNER JOIN sites s ON s.id = rc.site_id
-                    INNER JOIN citations c ON c.id = rc.citation_id
-                    WHERE rc.citation_id IS NOT NULL
-                      AND (
-                          to_tsvector('english', rc.content_text) @@ websearch_to_tsquery('english', %s)
-                          OR rc.content_text ILIKE %s ESCAPE '\'
-                      )
-                      {layer_sql}
-                    ORDER BY score DESC, rc.id ASC
-                    LIMIT %s
-                    """,
-                    fts_params,
+                stop_words = {
+                    "tell", "me", "about", "what", "is", "are", "the", "a", "an", "of",
+                    "in", "on", "to", "for", "and", "or", "story", "history", "explain",
+                    "please", "give", "show", "find", "where", "who", "built", "why",
+                }
+                tokens = [
+                    t for t in re.findall(r"[a-zA-Z0-9]+", cleaned_q.lower())
+                    if len(t) >= 2 and t not in stop_words
+                ]
+                and_query = " ".join(tokens) if tokens else cleaned_q
+                or_query = " OR ".join(tokens) if len(tokens) > 1 else and_query
+                pattern = f"%{_escape_like(and_query)}%"
+
+                doc_vector = (
+                    "setweight(to_tsvector('english', coalesce(s.name_en, '') || ' ' || coalesce(s.name_local, '') || ' ' || coalesce(s.asi_p1371_id, '')), 'A') || "
+                    "setweight(to_tsvector('english', coalesce(s.state, '') || ' ' || coalesce(s.district, '') || ' ' || coalesce(c.source_title, '')), 'B') || "
+                    "setweight(to_tsvector('english', coalesce(rc.content_text, '')), 'C')"
                 )
-                results = [_format_rag_hit(row) for row in cur.fetchall()]
+
+                def _run_fts(ts_query_text: str) -> list[dict[str, Any]]:
+                    fts_params: list[Any] = [ts_query_text, pattern, pattern, ts_query_text, pattern, pattern]
+                    if allowed_layers is not None:
+                        fts_params.append(list(allowed_layers))
+                    fts_params.append(limit)
+                    cur.execute(
+                        rf"""
+                        SELECT
+                            rc.id::text AS id,
+                            rc.layer_type,
+                            rc.content_text,
+                            rc.metadata_jsonb AS metadata,
+                            NULL::double precision AS distance,
+                            (
+                                ts_rank_cd({doc_vector}, websearch_to_tsquery('english', %s))
+                                + CASE WHEN s.name_en ILIKE %s ESCAPE '\' THEN 1.2 ELSE 0.0 END
+                                + CASE WHEN rc.content_text ILIKE %s ESCAPE '\' THEN 0.5 ELSE 0.0 END
+                            ) AS score,
+                            s.slug AS site_slug,
+                            s.name_en AS site_name_en,
+                            s.asi_p1371_id,
+                            s.state AS site_state,
+                            c.id::text AS citation_id,
+                            c.source_title AS citation_title,
+                            c.author_or_org AS citation_author,
+                            c.publication_year AS citation_publication_year,
+                            c.is_public_domain AS citation_is_public_domain,
+                            c.url AS citation_source_url
+                        FROM rag_chunks rc
+                        INNER JOIN sites s ON s.id = rc.site_id
+                        INNER JOIN citations c ON c.id = rc.citation_id
+                        WHERE rc.citation_id IS NOT NULL
+                          AND (
+                              ({doc_vector}) @@ websearch_to_tsquery('english', %s)
+                              OR s.name_en ILIKE %s ESCAPE '\'
+                              OR rc.content_text ILIKE %s ESCAPE '\'
+                          )
+                          {layer_sql}
+                        ORDER BY score DESC, rc.id ASC
+                        LIMIT %s
+                        """,
+                        fts_params,
+                    )
+                    return [_format_rag_hit(row) for row in cur.fetchall()]
+
+                results = _run_fts(and_query)
+                engine_used = "postgres_fts_weighted"
+                if not results and or_query != and_query:
+                    results = _run_fts(or_query)
+                    engine_used = "postgres_fts_weighted_or"
+
                 return {
                     "query": cleaned_q,
                     "layer": normalized_layer,
-                    "engine": "postgres_fts",
+                    "engine": engine_used,
                     "count": len(results),
                     "results": results,
                 }
