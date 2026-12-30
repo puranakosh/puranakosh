@@ -69,6 +69,15 @@ interface CorrelationRecord {
   metadata: Record<string, unknown> | null;
 }
 
+interface VisualAssetRecord {
+  id: string;
+  asset_type: string;
+  embed_url: string;
+  license: string;
+  is_ai_illustrative: boolean;
+  caption: string;
+}
+
 interface SiteDetailResponse {
   site: SiteMeta;
   asi_and_epigraphy: {
@@ -81,6 +90,7 @@ interface SiteDetailResponse {
   };
   correlations: CorrelationRecord[];
   citations: CitationRecord[];
+  visual_assets?: VisualAssetRecord[];
 }
 
 type FetchSiteResult =
@@ -367,7 +377,7 @@ async function SiteEncyclopediaContent({ params }: SitePageProps) {
     );
   }
 
-  const { site, asi_and_epigraphy, sthala_purana_and_vedic, correlations, citations } =
+  const { site, asi_and_epigraphy, sthala_purana_and_vedic, correlations, citations, visual_assets = [] } =
     result.data;
   const hasDeepAsiRecord = asi_and_epigraphy.asi_records.some(
     (rec) => (rec.verification_tier ?? '').trim() !== WIKIDATA_STUB_TIER
@@ -396,6 +406,51 @@ async function SiteEncyclopediaContent({ params }: SitePageProps) {
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       <SiteHeader title={site.name_en} subtitle={site.name_local} />
+
+      {visual_assets.length > 0 && (() => {
+        const hero = visual_assets[0];
+        const heroSafeUrl = isSafeHttpUrl(hero.embed_url) ? hero.embed_url : null;
+        if (!heroSafeUrl) return null;
+        return (
+          <section
+            aria-label="Heritage Photograph"
+            className="overflow-hidden rounded-2xl border border-amber-300/20 bg-slate-950/70 shadow-xl"
+          >
+            <div className="relative aspect-[16/10] w-full bg-slate-900 sm:aspect-[21/9]">
+              <img
+                src={heroSafeUrl}
+                alt={hero.caption || site.name_en}
+                loading="eager"
+                decoding="async"
+                className="h-full w-full object-cover"
+              />
+              <span
+                className={`absolute left-3 top-3 rounded-full border px-2.5 py-1 text-[11px] font-semibold backdrop-blur-md ${
+                  hero.is_ai_illustrative
+                    ? 'border-purple-300/40 bg-purple-950/80 text-purple-100'
+                    : 'border-emerald-300/40 bg-slate-950/80 text-emerald-200'
+                }`}
+              >
+                {hero.is_ai_illustrative ? 'AI Illustrative' : 'Real Heritage Photo'}
+              </span>
+            </div>
+            <div className="flex flex-col gap-1.5 border-t border-white/10 px-4 py-3 text-xs text-slate-300 sm:flex-row sm:items-center sm:justify-between">
+              <p className="leading-relaxed">{hero.caption}</p>
+              <div className="flex shrink-0 items-center gap-3 text-[11px] text-amber-200/90">
+                <span>{hero.license}</span>
+                <a
+                  href={heroSafeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline decoration-amber-400/60 underline-offset-2 hover:text-amber-100"
+                >
+                  Full image ↗
+                </a>
+              </div>
+            </div>
+          </section>
+        );
+      })()}
 
       {/* Core Site Metadata */}
       <div className="flex flex-wrap items-center gap-2 text-xs">
