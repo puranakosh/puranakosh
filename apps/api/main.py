@@ -548,6 +548,59 @@ def get_sites_map(
         raise HTTPException(status_code=503, detail="Database unavailable") from exc
 
 
+@app.get("/sites/nearby")
+def nearby_sites(
+    lat: float = Query(..., ge=-90.0, le=90.0),
+    lon: float = Query(..., ge=-180.0, le=180.0),
+    radius_km: float = Query(default=100.0, ge=1.0, le=1000.0),
+    limit: int = Query(default=15, ge=1, le=50),
+) -> dict[str, Any]:
+    """Return ASI heritage sites within radius_km sorted by geodesic distance."""
+    radius_m = radius_km * 1000.0
+    sql = """
+        SELECT
+            s.id::text AS id,
+            s.slug,
+            s.name_en,
+            s.name_local,
+            s.asi_p1371_id,
+            s.state,
+            s.district,
+            ST_Y(s.geom) AS latitude,
+            ST_X(s.geom) AS longitude,
+            ROUND(
+                (ST_Distance(
+                    s.geom::geography,
+                    ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography
+                ) / 1000.0)::numeric,
+                2
+            )::double precision AS distance_km
+        FROM sites s
+        WHERE s.geom IS NOT NULL
+          AND ST_DWithin(
+              s.geom::geography,
+              ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography,
+              %s
+          )
+        ORDER BY distance_km ASC, s.name_en ASC
+        LIMIT %s
+    """
+    try:
+        with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                cur.execute(sql, (lon, lat, lon, lat, radius_m, limit))
+                results = cur.fetchall()
+                return {
+                    "latitude": lat,
+                    "longitude": lon,
+                    "radius_km": radius_km,
+                    "count": len(results),
+                    "results": results,
+                }
+    except psycopg.OperationalError as exc:
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
+
+
 @app.get("/sites/{slug}")
 def get_site(slug: str) -> dict[str, Any]:
     try:
