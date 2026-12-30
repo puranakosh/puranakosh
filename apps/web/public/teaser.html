@@ -18,17 +18,51 @@
       animation: drift 22s ease-in-out infinite alternate;
     }
     @keyframes drift { 0% { transform: scale(1) translate(0, 0); } 100% { transform: scale(1.08) translate(-2%, 2%); } }
-    .vol-btn {
+
+    .audio-switch {
       position: fixed; top: 1.25rem; right: 1.25rem; z-index: 10;
-      width: 2.75rem; height: 2.75rem; border-radius: 999px;
-      border: 1px solid rgba(230, 198, 103, 0.35);
-      background: rgba(10, 13, 28, 0.65); color: #f4dca0;
-      font-size: 1.15rem; line-height: 1; cursor: pointer;
-      backdrop-filter: blur(10px);
-      display: inline-flex; align-items: center; justify-content: center;
-      transition: transform 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+      display: inline-flex; align-items: center; gap: 0.6rem;
+      padding: 0.4rem 0.65rem 0.4rem 0.45rem;
+      border-radius: 9999px;
+      border: 1px solid rgba(230, 198, 103, 0.38);
+      background: rgba(10, 13, 28, 0.72);
+      color: #f4dca0;
+      font-family: system-ui, -apple-system, sans-serif;
+      font-size: 0.72rem; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase;
+      cursor: pointer; backdrop-filter: blur(12px);
+      transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
     }
-    .vol-btn:hover { transform: scale(1.06); border-color: #e6c667; background: rgba(230, 198, 103, 0.16); }
+    .audio-switch:hover {
+      border-color: #e6c667;
+      background: rgba(230, 198, 103, 0.14);
+      box-shadow: 0 0 18px rgba(230, 198, 103, 0.22);
+    }
+    .audio-track {
+      position: relative;
+      width: 2.35rem; height: 1.25rem;
+      border-radius: 9999px;
+      background: rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(230, 198, 103, 0.28);
+      transition: background 0.25s ease, border-color 0.25s ease;
+    }
+    .audio-switch[aria-checked="true"] .audio-track {
+      background: rgba(230, 198, 103, 0.34);
+      border-color: #e6c667;
+    }
+    .audio-thumb {
+      position: absolute; top: 50%; left: 0.16rem;
+      width: 0.92rem; height: 0.92rem;
+      border-radius: 9999px;
+      background: #cfc5ad;
+      transform: translateY(-50%);
+      transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), background 0.25s ease;
+    }
+    .audio-switch[aria-checked="true"] .audio-thumb {
+      transform: translate(1.06rem, -50%);
+      background: #f5d87d;
+      box-shadow: 0 0 10px rgba(245, 216, 125, 0.7);
+    }
+
     main { position: relative; z-index: 2; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 2rem; }
     .om { font-size: clamp(3.2rem, 8vw, 5.2rem); color: #e6c667; text-shadow: 0 0 28px rgba(230, 198, 103, 0.55), 0 0 60px rgba(138, 92, 246, 0.35); margin-bottom: 0.75rem; animation: pulse 6s ease-in-out infinite; }
     @keyframes pulse { 0%, 100% { opacity: 0.85; transform: scale(1); } 50% { opacity: 1; transform: scale(1.05); } }
@@ -41,7 +75,10 @@
   <canvas id="stars"></canvas>
   <div class="nebula"></div>
   <audio id="bellAudio" src="/meditation-bell.mp3" loop preload="none"></audio>
-  <button id="volBtn" class="vol-btn" type="button" aria-label="Toggle meditation bell sound" aria-pressed="false" title="Toggle meditation bell">🔇</button>
+  <button id="volBtn" class="audio-switch" type="button" role="switch" aria-checked="false" aria-label="Sound" title="Toggle sound">
+    <span class="audio-track" aria-hidden="true"><span class="audio-thumb"></span></span>
+    <span id="volLabel">Off</span>
+  </button>
   <main>
     <div class="om" aria-hidden="true">ॐ</div>
     <h1>Puranakosh</h1>
@@ -73,12 +110,13 @@
 
     const audio = document.getElementById('bellAudio');
     const btn = document.getElementById('volBtn');
+    const label = document.getElementById('volLabel');
     let playing = false;
 
     function syncUi(isPlaying) {
       playing = isPlaying;
-      btn.textContent = isPlaying ? '🔊' : '🔇';
-      btn.setAttribute('aria-pressed', String(isPlaying));
+      btn.setAttribute('aria-checked', String(isPlaying));
+      label.textContent = isPlaying ? 'On' : 'Off';
     }
 
     async function startAudio() {
