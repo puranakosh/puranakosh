@@ -40,7 +40,8 @@
 <body>
   <canvas id="stars"></canvas>
   <div class="nebula"></div>
-  <button id="volBtn" class="vol-btn" type="button" aria-label="Toggle Om chant sound" aria-pressed="false" title="Toggle Om chant">🔇</button>
+  <audio id="bellAudio" src="/meditation-bell.mp3" loop preload="none"></audio>
+  <button id="volBtn" class="vol-btn" type="button" aria-label="Toggle meditation bell sound" aria-pressed="false" title="Toggle meditation bell">🔇</button>
   <main>
     <div class="om" aria-hidden="true">ॐ</div>
     <h1>Puranakosh</h1>
@@ -70,81 +71,29 @@
       requestAnimationFrame(draw);
     })();
 
-    let audioCtx = null, master = null, playing = false, cycleTimer = null;
+    const audio = document.getElementById('bellAudio');
     const btn = document.getElementById('volBtn');
+    let playing = false;
 
-    function scheduleChantCycle() {
-      if (!audioCtx || !playing) return;
-      const now = audioCtx.currentTime;
-      const notes = [
-        { f: 136.1, d: 10.5, peak: 0.24 },
-        { f: 136.1 * 1.5, d: 10.5, peak: 0.07 },
-        { f: 136.1 * 2, d: 10.5, peak: 0.09 }
-      ];
-      notes.forEach(({ f, d, peak }, idx) => {
-        const osc = audioCtx.createOscillator();
-        const osc2 = audioCtx.createOscillator();
-        const filter = audioCtx.createBiquadFilter();
-        const g = audioCtx.createGain();
-        osc.type = idx === 0 ? 'sawtooth' : 'sine';
-        osc2.type = 'triangle';
-        osc.frequency.setValueAtTime(f, now);
-        osc2.frequency.setValueAtTime(f * 1.003, now);
-        filter.type = 'bandpass';
-        filter.Q.setValueAtTime(1.4, now);
-        filter.frequency.setValueAtTime(280, now);
-        filter.frequency.exponentialRampToValueAtTime(760, now + d * 0.32);
-        filter.frequency.exponentialRampToValueAtTime(210, now + d);
-        g.gain.setValueAtTime(0.0001, now);
-        g.gain.exponentialRampToValueAtTime(peak, now + 2.2);
-        g.gain.exponentialRampToValueAtTime(peak * 0.72, now + d * 0.68);
-        g.gain.exponentialRampToValueAtTime(0.0001, now + d);
-        osc.connect(filter); osc2.connect(filter); filter.connect(g); g.connect(master);
-        osc.start(now); osc2.start(now);
-        osc.stop(now + d + 0.1); osc2.stop(now + d + 0.1);
-      });
-      cycleTimer = window.setTimeout(scheduleChantCycle, 10800);
+    function syncUi(isPlaying) {
+      playing = isPlaying;
+      btn.textContent = isPlaying ? '🔊' : '🔇';
+      btn.setAttribute('aria-pressed', String(isPlaying));
     }
 
     async function startAudio() {
       if (playing) return;
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
-      if (!audioCtx) {
-        audioCtx = new AC();
-        const delay = audioCtx.createDelay(1.0);
-        delay.delayTime.value = 0.28;
-        const fb = audioCtx.createGain();
-        fb.gain.value = 0.32;
-        const wet = audioCtx.createGain();
-        wet.gain.value = 0.25;
-        master = audioCtx.createGain();
-        master.gain.setValueAtTime(0.0001, audioCtx.currentTime);
-        delay.connect(fb); fb.connect(delay); delay.connect(wet);
-        master.connect(audioCtx.destination);
-        master.connect(delay); wet.connect(audioCtx.destination);
+      try {
+        await audio.play();
+        syncUi(true);
+      } catch {
+        syncUi(false);
       }
-      if (audioCtx.state === 'suspended') await audioCtx.resume();
-      const now = audioCtx.currentTime;
-      master.gain.cancelScheduledValues(now);
-      master.gain.exponentialRampToValueAtTime(0.65, now + 1.0);
-      playing = true;
-      btn.textContent = '🔊';
-      btn.setAttribute('aria-pressed', 'true');
-      scheduleChantCycle();
     }
 
     function stopAudio() {
-      if (!playing) return;
-      playing = false;
-      if (cycleTimer) { clearTimeout(cycleTimer); cycleTimer = null; }
-      if (audioCtx && master) {
-        const now = audioCtx.currentTime;
-        master.gain.cancelScheduledValues(now);
-        master.gain.exponentialRampToValueAtTime(0.0001, now + 0.5);
-      }
-      btn.textContent = '🔇';
-      btn.setAttribute('aria-pressed', 'false');
+      audio.pause();
+      syncUi(false);
     }
 
     btn.addEventListener('click', (e) => {
@@ -152,11 +101,12 @@
       if (playing) stopAudio(); else void startAudio();
     });
 
-    void startAudio().catch(() => {});
+    audio.addEventListener('play', () => syncUi(true));
+    audio.addEventListener('pause', () => syncUi(false));
+
+    void startAudio();
     const unlockOnce = () => {
-      if (!playing && btn.getAttribute('aria-pressed') !== 'true') {
-        void startAudio().catch(() => {});
-      }
+      if (!playing) void startAudio();
       window.removeEventListener('pointerdown', unlockOnce);
       window.removeEventListener('keydown', unlockOnce);
     };
