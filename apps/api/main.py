@@ -548,6 +548,71 @@ def get_sites_map(
         raise HTTPException(status_code=503, detail="Database unavailable") from exc
 
 
+@app.get("/citations/public-domain")
+def list_public_domain_citations(
+    q: str = Query(default="", max_length=120),
+    limit: int = Query(default=25, ge=1, le=100),
+) -> dict[str, Any]:
+    """List verified pre-1966 public-domain epigraphy volumes (Internet Archive & ASI)."""
+    search = q.strip()
+    try:
+        with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                if search:
+                    like = f"%{search}%"
+                    cur.execute(
+                        """
+                        SELECT
+                            id::text AS id,
+                            source_title,
+                            author_or_org,
+                            publication_year,
+                            volume_page,
+                            url,
+                            is_public_domain
+                        FROM citations
+                        WHERE is_public_domain = TRUE
+                          AND (publication_year IS NULL OR publication_year <= 1965)
+                          AND (
+                              source_title ILIKE %s
+                              OR author_or_org ILIKE %s
+                              OR COALESCE(volume_page, '') ILIKE %s
+                          )
+                        ORDER BY publication_year ASC NULLS LAST, source_title ASC
+                        LIMIT %s
+                        """,
+                        (like, like, like, limit),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        SELECT
+                            id::text AS id,
+                            source_title,
+                            author_or_org,
+                            publication_year,
+                            volume_page,
+                            url,
+                            is_public_domain
+                        FROM citations
+                        WHERE is_public_domain = TRUE
+                          AND (publication_year IS NULL OR publication_year <= 1965)
+                        ORDER BY publication_year ASC NULLS LAST, source_title ASC
+                        LIMIT %s
+                        """,
+                        (limit,),
+                    )
+                items = [_enrich_citation(row) for row in cur.fetchall()]
+                return {
+                    "query": search,
+                    "copyright_gate": "Indian Copyright Act (1957) Sec. 28 (<= 1965)",
+                    "count": len(items),
+                    "results": items,
+                }
+    except psycopg.OperationalError as exc:
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
+
+
 @app.get("/sites/nearby")
 def nearby_sites(
     lat: float = Query(..., ge=-90.0, le=90.0),
