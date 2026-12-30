@@ -323,11 +323,11 @@ def upsert_pilot_site(cur: psycopg.Cursor[Any], item: dict[str, Any]) -> tuple[s
         """
         SELECT id::text FROM sites
         WHERE slug = %s
-           OR (%s IS NOT NULL AND asi_p1371_id = %s)
+           OR asi_p1371_id = %s
            OR LOWER(name_en) = LOWER(%s)
         LIMIT 1
         """,
-        (item["slug"], item["asi_p1371_id"], item["asi_p1371_id"], item["name_en"]),
+        (item["slug"], item["asi_p1371_id"], item["name_en"]),
     )
     row = cur.fetchone()
     if row:
