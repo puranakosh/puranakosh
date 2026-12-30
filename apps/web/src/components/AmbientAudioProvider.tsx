@@ -1,7 +1,6 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { Volume2, VolumeX } from 'lucide-react';
 
 interface AmbientAudioContextValue {
   playing: boolean;
@@ -11,140 +10,48 @@ interface AmbientAudioContextValue {
   toggleMute: () => void;
 }
 
-interface OmAudioGraph {
-  ctx: AudioContext;
-  masterGain: GainNode;
-  oscillators: OscillatorNode[];
-  lfo: OscillatorNode;
-}
-
 const AmbientAudioContext = createContext<AmbientAudioContextValue | null>(null);
-
 const STORAGE_KEY = 'puranakosh.ambient_playing';
-const OM_FUNDAMENTAL_HZ = 136.1;
-const TARGET_GAIN = 0.18;
-const SUSPEND_DELAY_MS = 350;
-
-function createOmAudioGraph(): OmAudioGraph | null {
-  if (typeof window === 'undefined') return null;
-
-  const AudioCtx =
-    window.AudioContext ??
-    (window as typeof window & { webkitAudioContext?: typeof AudioContext })
-      .webkitAudioContext;
-  if (!AudioCtx) {
-    return null;
-  }
-
-  const ctx = new AudioCtx();
-  const filter = ctx.createBiquadFilter();
-  filter.type = 'lowpass';
-  filter.frequency.setValueAtTime(420, ctx.currentTime);
-  filter.Q.setValueAtTime(0.7, ctx.currentTime);
-
-  const masterGain = ctx.createGain();
-  masterGain.gain.setValueAtTime(0, ctx.currentTime);
-
-  filter.connect(masterGain);
-  masterGain.connect(ctx.destination);
-
-  // Harmonic drone centered on 136.1 Hz (Om / Sa fundamental):
-  // sub-octave, fundamental, pure fifth, and warm octave.
-  const partials: { freq: number; type: OscillatorType; gain: number }[] = [
-    { freq: OM_FUNDAMENTAL_HZ * 0.5, type: 'triangle', gain: 0.16 },
-    { freq: OM_FUNDAMENTAL_HZ, type: 'sine', gain: 0.5 },
-    { freq: OM_FUNDAMENTAL_HZ * 1.5, type: 'sine', gain: 0.14 },
-    { freq: OM_FUNDAMENTAL_HZ * 2, type: 'sine', gain: 0.18 },
-  ];
-
-  const oscillators = partials.map(({ freq, type, gain }) => {
-    const osc = ctx.createOscillator();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, ctx.currentTime);
-
-    const oscGain = ctx.createGain();
-    oscGain.gain.setValueAtTime(gain, ctx.currentTime);
-
-    osc.connect(oscGain);
-    oscGain.connect(filter);
-    osc.start();
-    return osc;
-  });
-
-  // Slow meditative breathing modulation on the low-pass filter cutoff.
-  const lfo = ctx.createOscillator();
-  lfo.type = 'sine';
-  lfo.frequency.setValueAtTime(0.08, ctx.currentTime);
-  const lfoGain = ctx.createGain();
-  lfoGain.gain.setValueAtTime(75, ctx.currentTime);
-  lfo.connect(lfoGain);
-  lfoGain.connect(filter.frequency);
-  lfo.start();
-
-  return { ctx, masterGain, oscillators, lfo };
-}
+const AUDIO_SRC = '/meditation-bell.mp3';
 
 export function AmbientAudioProvider({ children }: { children: React.ReactNode }) {
-  const graphRef = useRef<OmAudioGraph | null>(null);
-  const suspendTimerRef = useRef<number | null>(null);
-  const mutedRef = useRef(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const ensureAudio = useCallback(() => {
+    if (typeof window === 'undefined') return null;
+    if (!audioRef.current) {
+      const audio = new Audio(AUDIO_SRC);
+      audio.loop = true;
+      audio.preload = 'none';
+      audio.addEventListener('play', () => setPlaying(true));
+      audio.addEventListener('pause', () => setPlaying(false));
+      audioRef.current = audio;
+    }
+    return audioRef.current;
+  }, []);
+
   useEffect(() => {
     return () => {
-      if (suspendTimerRef.current !== null) {
-        window.clearTimeout(suspendTimerRef.current);
-        suspendTimerRef.current = null;
-      }
-      const graph = graphRef.current;
-      graphRef.current = null;
-      if (graph) {
-        for (const osc of graph.oscillators) {
-          try {
-            osc.stop();
-          } catch {
-            // Oscillator already stopped.
-          }
-          osc.disconnect();
-        }
-        try {
-          graph.lfo.stop();
-        } catch {
-          // LFO already stopped.
-        }
-        graph.lfo.disconnect();
-        graph.masterGain.disconnect();
-        void graph.ctx.close().catch(() => {
-          // Ignore close errors during teardown.
-        });
+      const audio = audioRef.current;
+      audioRef.current = null;
+      if (audio) {
+        audio.pause();
+        audio.src = '';
       }
     };
   }, []);
 
   const togglePlay = useCallback(async () => {
-    if (suspendTimerRef.current !== null) {
-      window.clearTimeout(suspendTimerRef.current);
-      suspendTimerRef.current = null;
-    }
+    const audio = ensureAudio();
+    if (!audio) return;
 
-    if (playing) {
-      const graph = graphRef.current;
-      if (graph) {
-        const now = graph.ctx.currentTime;
-        graph.masterGain.gain.cancelScheduledValues(now);
-        graph.masterGain.gain.setTargetAtTime(0, now, 0.08);
-        suspendTimerRef.current = window.setTimeout(() => {
-          suspendTimerRef.current = null;
-          if (graphRef.current === graph && graph.ctx.state === 'running') {
-            void graph.ctx.suspend().catch(() => {
-              // Ignore suspend errors.
-            });
-          }
-        }, SUSPEND_DELAY_MS);
-      }
+    if (!audio.paused) {
+      audio.pause();
       setPlaying(false);
+      setError(null);
       try {
         window.localStorage.setItem(STORAGE_KEY, '0');
       } catch {
@@ -154,28 +61,11 @@ export function AmbientAudioProvider({ children }: { children: React.ReactNode }
     }
 
     try {
-      setError(null);
-      let graph = graphRef.current;
-      if (!graph) {
-        graph = createOmAudioGraph();
-        if (!graph) {
-          setPlaying(false);
-          setError('Web Audio API is unavailable in this browser.');
-          return;
-        }
-        graphRef.current = graph;
-      }
-
-      if (graph.ctx.state === 'suspended') {
-        await graph.ctx.resume();
-      }
-
-      const now = graph.ctx.currentTime;
-      const target = mutedRef.current ? 0 : TARGET_GAIN;
-      graph.masterGain.gain.cancelScheduledValues(now);
-      graph.masterGain.gain.setTargetAtTime(target, now, 0.12);
-
+      audio.muted = false;
+      setMuted(false);
+      await audio.play();
       setPlaying(true);
+      setError(null);
       try {
         window.localStorage.setItem(STORAGE_KEY, '1');
       } catch {
@@ -183,22 +73,17 @@ export function AmbientAudioProvider({ children }: { children: React.ReactNode }
       }
     } catch {
       setPlaying(false);
-      setError('Unable to start ambient audio. Click again to retry.');
+      setError('Tap again to enable sound');
     }
-  }, [playing]);
+  }, [ensureAudio]);
 
   const toggleMute = useCallback(() => {
-    const next = !mutedRef.current;
-    mutedRef.current = next;
-    setMuted(next);
-
-    const graph = graphRef.current;
-    if (graph && playing) {
-      const now = graph.ctx.currentTime;
-      graph.masterGain.gain.cancelScheduledValues(now);
-      graph.masterGain.gain.setTargetAtTime(next ? 0 : TARGET_GAIN, now, 0.06);
-    }
-  }, [playing]);
+    const audio = ensureAudio();
+    if (!audio) return;
+    const nextMuted = !audio.muted;
+    audio.muted = nextMuted;
+    setMuted(nextMuted);
+  }, [ensureAudio]);
 
   return (
     <AmbientAudioContext.Provider value={{ playing, muted, error, togglePlay, toggleMute }}>
