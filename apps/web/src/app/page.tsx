@@ -16,7 +16,9 @@ import {
   ExternalLink,
   Compass,
   Map as MapIcon,
+  SlidersHorizontal,
 } from 'lucide-react';
+import { OptionsSheet } from '@/components/OptionsSheet';
 import { CosmicCanvas } from '@/components/CosmicCanvas';
 import { AmbientAudioToggle } from '@/components/AmbientAudioProvider';
 
@@ -217,6 +219,7 @@ export default function HomePage() {
   const [warping, setWarping] = useState(false);
   const [sessionRole, setSessionRole] = useState<'guest' | 'scholar'>('guest');
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [showOptions, setShowOptions] = useState(false);
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [ragState, setRagState] = useState<RagState | null>(null);
 
@@ -385,7 +388,7 @@ export default function HomePage() {
       <CosmicCanvas mode={mode} warping={warping} />
 
       {/* Top Bar */}
-      <header className="relative z-10 mx-auto flex max-w-6xl items-center justify-between px-4 py-4 sm:px-6">
+      <header className="relative z-20 mx-auto flex max-w-6xl items-center justify-between px-4 pb-3 pt-[max(1rem,env(safe-area-inset-top))] sm:px-6">
         <div className="flex items-center gap-2.5">
           <img
             src="/logo.png"
@@ -395,89 +398,46 @@ export default function HomePage() {
               (e.currentTarget as HTMLImageElement).style.display = 'none';
             }}
           />
-          <div>
-            <span className="text-base font-semibold tracking-wide">Puranakosh</span>
-            <span
-              className={`ml-2 hidden rounded-full px-2 py-0.5 text-[11px] sm:inline-block ${
-                isCosmic
-                  ? 'bg-amber-400/15 text-amber-200 border border-amber-400/30'
-                  : 'bg-amber-900/10 text-amber-900 border border-amber-900/20'
-              }`}
-            >
-              Open Non-Profit
-            </span>
-          </div>
+          <span className="text-base font-semibold tracking-wide">Puranakosh</span>
         </div>
 
         <div className="flex items-center gap-2">
           <AmbientAudioToggle />
-
           <button
             type="button"
-            onClick={() => setMode(isCosmic ? 'parchment' : 'cosmic')}
-            className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium backdrop-blur-md transition ${
+            onClick={() => setShowOptions(true)}
+            aria-label="Open options"
+            aria-expanded={showOptions}
+            className={`inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border px-3.5 py-2 text-xs font-semibold backdrop-blur-md transition ${
               isCosmic
-                ? 'border-amber-300/30 bg-slate-900/60 text-amber-100 hover:border-amber-300/60'
-                : 'border-stone-400/50 bg-[#f6f1e6]/90 text-stone-800 hover:bg-[#efe7d6]'
+                ? 'border-amber-300/35 bg-slate-950/75 text-amber-100 hover:border-amber-300/70 hover:bg-amber-400/15'
+                : 'border-stone-400/60 bg-[#f6f1e6]/90 text-stone-800 hover:bg-[#efe7d6]'
             }`}
           >
-            {isCosmic ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-            {isCosmic ? 'Parchment Mode' : 'Cosmic Mode'}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowAuthModal(true)}
-            className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium backdrop-blur-md transition ${
-              isCosmic
-                ? 'border-white/20 bg-white/10 text-white hover:bg-white/15'
-                : 'border-stone-400/50 bg-white/80 text-stone-800 hover:bg-white'
-            }`}
-          >
-            <UserCheck className="h-3.5 w-3.5" />
-            {sessionRole === 'scholar' ? 'Scholar' : 'Explorer'}
+            <SlidersHorizontal className="h-4 w-4" />
+            <span>Options</span>
           </button>
         </div>
       </header>
 
-      {/* Center Search & Explorer Entry */}
       <main
-        className={`relative z-10 mx-auto flex min-h-[calc(100vh-140px)] flex-col items-center px-4 py-8 text-center ${
-          ragState ? 'max-w-4xl justify-start' : 'max-w-3xl justify-center'
+        className={`relative z-10 mx-auto flex min-h-[calc(100dvh-84px)] w-full flex-col items-center px-4 pb-[max(2rem,env(safe-area-inset-bottom))] pt-6 text-center ${
+          ragState ? 'max-w-4xl justify-start' : 'max-w-2xl justify-center'
         }`}
       >
-        <div
-          className={`w-full rounded-3xl border p-6 shadow-2xl backdrop-blur-xl sm:p-10 ${
-            isCosmic
-              ? 'border-amber-300/20 bg-slate-950/55'
-              : 'border-stone-300/80 bg-[#fdfbf7]/90'
-          }`}
-        >
-          <p
-            className={`text-xs font-semibold uppercase tracking-[0.2em] ${
-              isCosmic ? 'text-amber-300/90' : 'text-amber-800'
-            }`}
-          >
-            3-Layer Source-Grounded Heritage Archive
-          </p>
-          <h1 className="mt-2 text-3xl font-semibold tracking-tight sm:text-5xl">
-            Puranakosh
-          </h1>
-          <p
-            className={`mx-auto mt-3 max-w-xl text-sm sm:text-base ${
-              isCosmic ? 'text-slate-300' : 'text-stone-600'
-            }`}
-          >
-            ASI-verified archaeology, epigraphy, Vedic literature, and Sthala Puranas—strictly separated and cited.
+        <div className="w-full">
+          <h1 className="text-4xl font-semibold tracking-tight sm:text-6xl">Puranakosh</h1>
+          <p className={`mx-auto mt-3 max-w-md text-xs sm:text-sm ${isCosmic ? 'text-slate-300/90' : 'text-stone-600'}`}>
+            Ask about any temple, monument, Purana, Veda, or sacred story.
           </p>
 
           <form onSubmit={(e) => void onSearch(e)} className="mt-7">
             <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
               <div
-                className={`flex flex-1 items-center gap-2 rounded-full border px-4 py-2.5 transition focus-within:ring-2 focus-within:ring-amber-400/60 ${
+                className={`flex min-h-[52px] flex-1 items-center gap-2 rounded-full border px-4 py-2 shadow-xl backdrop-blur-xl transition focus-within:ring-2 focus-within:ring-amber-400/60 ${
                   isCosmic
-                    ? 'border-amber-200/25 bg-slate-900/80 text-white'
-                    : 'border-stone-400/60 bg-white text-stone-900'
+                    ? 'border-amber-200/30 bg-slate-950/75 text-white'
+                    : 'border-stone-400/60 bg-white/95 text-stone-900'
                 }`}
               >
                 <Search className="h-4 w-4 shrink-0 text-amber-400" />
@@ -485,13 +445,13 @@ export default function HomePage() {
                   type="text"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search monuments, inscriptions, P1371 IDs, or ask a question..."
+                  placeholder="Search Lepakshi, Shiva Purana, P1371..."
                   aria-label="Search Puranakosh"
                   className="w-full bg-transparent text-sm outline-none placeholder:text-slate-400 sm:text-base"
                 />
                 <button
                   type="submit"
-                  className="shrink-0 rounded-full bg-amber-500 px-4 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-amber-400 sm:text-sm"
+                  className="min-h-[38px] shrink-0 cursor-pointer rounded-full bg-amber-500 px-4 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-amber-400 sm:text-sm"
                 >
                   {warping ? 'Warping…' : 'Search'}
                 </button>
@@ -501,97 +461,59 @@ export default function HomePage() {
                 type="button"
                 onClick={() => void onAskArchive()}
                 disabled={ragLoading}
-                className={`inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full border px-4 py-3 text-xs font-semibold transition disabled:opacity-60 sm:py-2.5 sm:text-sm ${
+                className={`inline-flex min-h-[48px] shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full border px-4 py-2.5 text-xs font-semibold backdrop-blur-xl transition disabled:opacity-60 sm:min-h-[52px] sm:text-sm ${
                   isCosmic
                     ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-100 hover:bg-emerald-500/25'
                     : 'border-emerald-700/40 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
                 }`}
               >
-                <Sparkles className="h-3.5 w-3.5" />
-                {ragLoading ? 'Asking…' : 'Ask Archive (RAG)'}
+                <Sparkles className="h-4 w-4" />
+                {ragLoading ? 'Asking…' : 'Ask Archive'}
               </button>
             </div>
 
-            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-              {CHIPS.map(({ id, label, icon: Icon }) => {
-                const active = chip === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => setChip(id)}
-                    className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition ${
-                      active
-                        ? 'border-amber-400 bg-amber-400/20 text-amber-200'
-                        : isCosmic
-                        ? 'border-white/15 bg-white/5 text-slate-300 hover:border-white/30'
-                        : 'border-stone-300 bg-stone-100 text-stone-700 hover:bg-stone-200'
-                    }`}
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
+            {chip !== 'all' && (
+              <div className="mt-3 flex items-center justify-center">
+                <button
+                  type="button"
+                  onClick={() => setShowOptions(true)}
+                  className={`inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium ${
+                    isCosmic
+                      ? 'border-amber-400/40 bg-amber-400/15 text-amber-200'
+                      : 'border-amber-800/30 bg-amber-50 text-amber-900'
+                  }`}
+                >
+                  <span>Filter: {CHIPS.find((c) => c.id === chip)?.label}</span>
+                  <span className="opacity-70">· Change</span>
+                </button>
+              </div>
+            )}
           </form>
 
           {statusNote && (
             <div
               className={`mt-5 rounded-2xl border px-4 py-3 text-left text-xs sm:text-sm ${
                 isCosmic
-                  ? 'border-amber-300/25 bg-amber-950/35 text-amber-100'
+                  ? 'border-amber-300/25 bg-amber-950/45 text-amber-100'
                   : 'border-amber-800/25 bg-amber-50 text-amber-950'
               }`}
             >
               {statusNote}
             </div>
           )}
-
-          <div className="mt-6 flex flex-wrap items-center justify-center gap-3 text-xs">
-            <button
-              type="button"
-              onClick={() => setSessionRole('guest')}
-              className={`flex items-center gap-1.5 rounded-xl px-4 py-2 font-medium transition ${
-                sessionRole === 'guest'
-                  ? 'bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/50'
-                  : 'opacity-75 hover:opacity-100'
-              }`}
-            >
-              <BookOpen className="h-3.5 w-3.5" />
-              Continue as Explorer (No Login)
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowAuthModal(true)}
-              className="opacity-75 underline-offset-4 hover:opacity-100 hover:underline"
-            >
-              Scholar / Contributor Sign-In
-            </button>
-            <Link
-              href="/explore"
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 opacity-85 transition hover:opacity-100 ${
-                isCosmic
-                  ? 'border-amber-300/25 bg-slate-900/50 text-amber-100 hover:border-amber-300/50'
-                  : 'border-stone-400/50 bg-white/75 text-stone-800 hover:bg-white'
-              }`}
-            >
-              <Compass className="h-3.5 w-3.5" />
-              Explore Archive (525 Sites)
-            </Link>
-            <Link
-              href="/map"
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 opacity-85 transition hover:opacity-100 ${
-                isCosmic
-                  ? 'border-amber-300/25 bg-slate-900/50 text-amber-100 hover:border-amber-300/50'
-                  : 'border-stone-400/50 bg-white/75 text-stone-800 hover:bg-white'
-              }`}
-            >
-              <MapIcon className="h-3.5 w-3.5" />
-              Heritage Atlas
-            </Link>
-          </div>
         </div>
+
+        <OptionsSheet
+          open={showOptions}
+          isCosmic={isCosmic}
+          chip={chip}
+          chips={CHIPS}
+          sessionRole={sessionRole}
+          onSelectChip={setChip}
+          onToggleMode={() => setMode(isCosmic ? 'parchment' : 'cosmic')}
+          onOpenAuth={() => setShowAuthModal(true)}
+          onClose={() => setShowOptions(false)}
+        />
 
         {/* Cited Archive Passages (Citation-Locked RAG Results) */}
         {ragState && (
