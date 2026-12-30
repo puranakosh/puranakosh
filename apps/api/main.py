@@ -690,6 +690,24 @@ def get_site(slug: str) -> dict[str, Any]:
                 )
                 citations = [_enrich_citation(row) for row in cur.fetchall()]
 
+                # Visual assets (real Wikimedia Commons / ASI photos & diagrams)
+                cur.execute(
+                    """
+                    SELECT
+                        id::text AS id,
+                        asset_type,
+                        embed_url,
+                        license,
+                        is_ai_illustrative,
+                        caption
+                    FROM visual_assets
+                    WHERE site_id = %s
+                    ORDER BY is_ai_illustrative ASC, id ASC
+                    """,
+                    (site_id,),
+                )
+                visual_assets = cur.fetchall()
+
                 return {
                     "site": site,
                     "asi_and_epigraphy": {
@@ -702,6 +720,7 @@ def get_site(slug: str) -> dict[str, Any]:
                     },
                     "correlations": correlations,
                     "citations": citations,
+                    "visual_assets": visual_assets,
                 }
     except HTTPException:
         raise
