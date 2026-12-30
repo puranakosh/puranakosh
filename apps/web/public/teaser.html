@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Puranakosh — Where Stone Speaks &amp; Myth Remembers</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #04050d; color: #f4ecd8; font-family: Georgia, "Times New Roman", serif; }
+    canvas { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; }
+    .nebula {
+      position: fixed; inset: -20%; z-index: 1; pointer-events: none;
+      background:
+        radial-gradient(circle at 28% 35%, rgba(88, 42, 148, 0.34), transparent 52%),
+        radial-gradient(circle at 72% 65%, rgba(212, 175, 55, 0.16), transparent 48%),
+        radial-gradient(circle at 50% 50%, rgba(18, 32, 82, 0.42), transparent 65%);
+      filter: blur(42px);
+      animation: drift 22s ease-in-out infinite alternate;
+    }
+    @keyframes drift { 0% { transform: scale(1) translate(0, 0); } 100% { transform: scale(1.08) translate(-2%, 2%); } }
+    .vol-btn {
+      position: fixed; top: 1.25rem; right: 1.25rem; z-index: 10;
+      width: 2.75rem; height: 2.75rem; border-radius: 999px;
+      border: 1px solid rgba(230, 198, 103, 0.35);
+      background: rgba(10, 13, 28, 0.65); color: #f4dca0;
+      font-size: 1.15rem; line-height: 1; cursor: pointer;
+      backdrop-filter: blur(10px);
+      display: inline-flex; align-items: center; justify-content: center;
+      transition: transform 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+    }
+    .vol-btn:hover { transform: scale(1.06); border-color: #e6c667; background: rgba(230, 198, 103, 0.16); }
+    main { position: relative; z-index: 2; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 2rem; }
+    .om { font-size: clamp(3.2rem, 8vw, 5.2rem); color: #e6c667; text-shadow: 0 0 28px rgba(230, 198, 103, 0.55), 0 0 60px rgba(138, 92, 246, 0.35); margin-bottom: 0.75rem; animation: pulse 6s ease-in-out infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 0.85; transform: scale(1); } 50% { opacity: 1; transform: scale(1.05); } }
+    h1 { font-size: clamp(2.1rem, 5.5vw, 3.8rem); letter-spacing: 0.22em; text-transform: uppercase; font-weight: 400; color: #fbf5e6; margin-bottom: 0.9rem; }
+    .tagline { max-width: 560px; font-size: clamp(1rem, 2.2vw, 1.25rem); line-height: 1.7; color: rgba(244, 236, 216, 0.82); margin-bottom: 1.6rem; font-style: italic; }
+    .status { font-size: 0.78rem; letter-spacing: 0.24em; text-transform: uppercase; color: rgba(244, 236, 216, 0.48); font-family: system-ui, -apple-system, sans-serif; }
+  </style>
+</head>
+<body>
+  <canvas id="stars"></canvas>
+  <div class="nebula"></div>
+  <button id="volBtn" class="vol-btn" type="button" aria-label="Toggle Om chant sound" aria-pressed="false" title="Toggle Om chant">🔇</button>
+  <main>
+    <div class="om" aria-hidden="true">ॐ</div>
+    <h1>Puranakosh</h1>
+    <p class="tagline">Where stone speaks and myth remembers. An open digital archive of India’s inscriptions, temples, and sacred memory.</p>
+    <div class="status">Awakening Soon · Bharat Heritage Archive</div>
+  </main>
+  <script>
+    const c = document.getElementById('stars'), ctx = c.getContext('2d');
+    let w, h, stars = [];
+    function resize() {
+      w = c.width = window.innerWidth; h = c.height = window.innerHeight;
+      stars = Array.from({ length: 160 }, () => ({
+        x: Math.random() * w, y: Math.random() * h,
+        r: Math.random() * 1.5 + 0.3, a: Math.random(), s: Math.random() * 0.008 + 0.002,
+        vx: (Math.random() - 0.5) * 0.08, vy: (Math.random() - 0.5) * 0.08
+      }));
+    }
+    window.addEventListener('resize', resize); resize();
+    (function draw() {
+      ctx.clearRect(0, 0, w, h);
+      for (const st of stars) {
+        st.a += st.s; st.x = (st.x + st.vx + w) % w; st.y = (st.y + st.vy + h) % h;
+        const alpha = 0.25 + 0.65 * Math.abs(Math.sin(st.a));
+        ctx.fillStyle = `rgba(250, 240, 215, ${alpha})`;
+        ctx.beginPath(); ctx.arc(st.x, st.y, st.r, 0, Math.PI * 2); ctx.fill();
+      }
+      requestAnimationFrame(draw);
+    })();
+
+    let audioCtx = null, master = null, playing = false, cycleTimer = null;
+    const btn = document.getElementById('volBtn');
+
+    function scheduleChantCycle() {
+      if (!audioCtx || !playing) return;
+      const now = audioCtx.currentTime;
+      const notes = [
+        { f: 136.1, d: 10.5, peak: 0.24 },
+        { f: 136.1 * 1.5, d: 10.5, peak: 0.07 },
+        { f: 136.1 * 2, d: 10.5, peak: 0.09 }
+      ];
+      notes.forEach(({ f, d, peak }, idx) => {
+        const osc = audioCtx.createOscillator();
+        const osc2 = audioCtx.createOscillator();
+        const filter = audioCtx.createBiquadFilter();
+        const g = audioCtx.createGain();
+        osc.type = idx === 0 ? 'sawtooth' : 'sine';
+        osc2.type = 'triangle';
+        osc.frequency.setValueAtTime(f, now);
+        osc2.frequency.setValueAtTime(f * 1.003, now);
+        filter.type = 'bandpass';
+        filter.Q.setValueAtTime(1.4, now);
+        filter.frequency.setValueAtTime(280, now);
+        filter.frequency.exponentialRampToValueAtTime(760, now + d * 0.32);
+        filter.frequency.exponentialRampToValueAtTime(210, now + d);
+        g.gain.setValueAtTime(0.0001, now);
+        g.gain.exponentialRampToValueAtTime(peak, now + 2.2);
+        g.gain.exponentialRampToValueAtTime(peak * 0.72, now + d * 0.68);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + d);
+        osc.connect(filter); osc2.connect(filter); filter.connect(g); g.connect(master);
+        osc.start(now); osc2.start(now);
+        osc.stop(now + d + 0.1); osc2.stop(now + d + 0.1);
+      });
+      cycleTimer = window.setTimeout(scheduleChantCycle, 10800);
+    }
+
+    async function startAudio() {
+      if (playing) return;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!audioCtx) {
+        audioCtx = new AC();
+        const delay = audioCtx.createDelay(1.0);
+        delay.delayTime.value = 0.28;
+        const fb = audioCtx.createGain();
+        fb.gain.value = 0.32;
+        const wet = audioCtx.createGain();
+        wet.gain.value = 0.25;
+        master = audioCtx.createGain();
+        master.gain.setValueAtTime(0.0001, audioCtx.currentTime);
+        delay.connect(fb); fb.connect(delay); delay.connect(wet);
+        master.connect(audioCtx.destination);
+        master.connect(delay); wet.connect(audioCtx.destination);
+      }
+      if (audioCtx.state === 'suspended') await audioCtx.resume();
+      const now = audioCtx.currentTime;
+      master.gain.cancelScheduledValues(now);
+      master.gain.exponentialRampToValueAtTime(0.65, now + 1.0);
+      playing = true;
+      btn.textContent = '🔊';
+      btn.setAttribute('aria-pressed', 'true');
+      scheduleChantCycle();
+    }
+
+    function stopAudio() {
+      if (!playing) return;
+      playing = false;
+      if (cycleTimer) { clearTimeout(cycleTimer); cycleTimer = null; }
+      if (audioCtx && master) {
+        const now = audioCtx.currentTime;
+        master.gain.cancelScheduledValues(now);
+        master.gain.exponentialRampToValueAtTime(0.0001, now + 0.5);
+      }
+      btn.textContent = '🔇';
+      btn.setAttribute('aria-pressed', 'false');
+    }
+
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (playing) stopAudio(); else void startAudio();
+    });
+
+    void startAudio().catch(() => {});
+    const unlockOnce = () => {
+      if (!playing && btn.getAttribute('aria-pressed') !== 'true') {
+        void startAudio().catch(() => {});
+      }
+      window.removeEventListener('pointerdown', unlockOnce);
+      window.removeEventListener('keydown', unlockOnce);
+    };
+    window.addEventListener('pointerdown', unlockOnce, { once: true });
+    window.addEventListener('keydown', unlockOnce, { once: true });
+  </script>
+</body>
+</html>
