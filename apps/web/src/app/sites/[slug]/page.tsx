@@ -575,6 +575,8 @@ async function SiteEncyclopediaContent({ params }: SitePageProps) {
       {!isRegistryStub && (
         <StoryBeatStepper
           siteName={site.name_en}
+          heroImageUrl={visual_assets[0]?.embed_url ?? null}
+          heroCaption={visual_assets[0]?.caption ?? null}
           latitude={site.latitude}
           longitude={site.longitude}
           beats={beats}
