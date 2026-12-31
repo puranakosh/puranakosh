@@ -43,7 +43,7 @@ test.describe('Puranakosh Regression Suite', () => {
   });
 
   test('/about scholar correction form submits cleanly', async ({ page }) => {
-    await page.goto('/about', { waitUntil: 'domcontentloaded' });
+    await page.goto('/about', { waitUntil: 'networkidle' });
     await page.getByPlaceholder(/Monument slug/i).fill('ramappa-temple');
     await page.getByPlaceholder(/Describe the correction/i).fill('E2E regression test note');
     await page.getByRole('button', { name: /Submit Correction Note/i }).click();
