@@ -1131,4 +1131,42 @@ def rag_search(
     except psycopg.OperationalError as exc:
         raise HTTPException(status_code=503, detail="Database unavailable") from exc
 
+
+import json as _json
+import logging as _logging
+import time as _time
+import uuid as _uuid
+from datetime import datetime as _dt, timezone as _tz
+from fastapi import Request as _Request
+
+_req_logger = _logging.getLogger("puranakosh.http")
+if not _req_logger.handlers:
+    _handler = _logging.StreamHandler()
+    _handler.setFormatter(_logging.Formatter("%(message)s"))
+    _req_logger.addHandler(_handler)
+    _req_logger.setLevel(_logging.INFO)
+
+
+@app.middleware("http")
+async def puranakosh_request_logger(request: _Request, call_next):
+    request_id = request.headers.get("x-request-id") or _uuid.uuid4().hex[:12]
+    start = _time.perf_counter()
+    response = await call_next(request)
+    latency_ms = round((_time.perf_counter() - start) * 1000.0, 2)
+    response.headers["X-Request-ID"] = request_id
+    _req_logger.info(
+        _json.dumps(
+            {
+                "ts": _dt.now(_tz.utc).isoformat(),
+                "request_id": request_id,
+                "method": request.method,
+                "path": request.url.path,
+                "status": response.status_code,
+                "latency_ms": latency_ms,
+            }
+        )
+    )
+    return response
+
+
 app.include_router(mcp_router)
