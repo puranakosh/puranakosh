@@ -17,6 +17,8 @@ from psycopg.rows import dict_row
 
 logger = logging.getLogger("puranakosh.api")
 
+from apps.api.mcp_server import router as mcp_router
+
 app = FastAPI(title="Puranakosh API", version="0.1.0")
 
 DATABASE_URL = os.getenv(
@@ -1128,3 +1130,5 @@ def rag_search(
                 }
     except psycopg.OperationalError as exc:
         raise HTTPException(status_code=503, detail="Database unavailable") from exc
+
+app.include_router(mcp_router)
