@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import { Suspense } from 'react';
 import Link from 'next/link';
 import { CitationExport, type CitationRecord } from '@/components/CitationExport';
@@ -298,6 +299,84 @@ function SiteHeader({
   );
 }
 
+
+const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || 'https://staging.puranakosh.in').replace(/\/+$/, '');
+
+function buildSiteJsonLd(data: SiteDetailResponse) {
+  const { site, asi_and_epigraphy, sthala_purana_and_vedic, citations, visual_assets } = data;
+  const hero = visual_assets?.find((a) => isSafeHttpUrl(a.embed_url));
+  const summary =
+    asi_and_epigraphy.asi_records[0]?.excavation_summary ||
+    sthala_purana_and_vedic.sthala_puranas[0]?.narrative_summary ||
+    `${site.name_en} in ${site.district}, ${site.state} — 3-layer Indian heritage record on Puranakosh.`;
+
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'LandmarksOrHistoricalBuildings',
+    name: site.name_en,
+    alternateName: site.name_local || undefined,
+    description: summary,
+    url: `${SITE_URL}/sites/${site.slug}`,
+    identifier: site.asi_p1371_id || undefined,
+    image: hero ? hero.embed_url : undefined,
+    address: {
+      '@type': 'PostalAddress',
+      addressLocality: site.district,
+      addressRegion: site.state,
+      addressCountry: 'IN',
+    },
+    geo:
+      site.latitude !== null && site.longitude !== null
+        ? {
+            '@type': 'GeoCoordinates',
+            latitude: site.latitude,
+            longitude: site.longitude,
+          }
+        : undefined,
+    citation: citations.slice(0, 10).map((c) => ({
+      '@type': 'CreativeWork',
+      name: c.source_title,
+      author: c.author_or_org || undefined,
+      datePublished: c.publication_year ? String(c.publication_year) : undefined,
+      url: c.url || undefined,
+    })),
+  };
+}
+
+export async function generateMetadata({ params }: SitePageProps): Promise<Metadata> {
+  const { slug: rawSlug } = await params;
+  const slug = safeDecodeSlug(rawSlug);
+  const result = await fetchSiteRecord(slug);
+
+  if (result.status !== 'ok') {
+    return {
+      title: formatSlugTitle(slug),
+      description: '3-layer Indian heritage and epigraphy record on Puranakosh.',
+    };
+  }
+
+  const { site, asi_and_epigraphy, sthala_purana_and_vedic, visual_assets } = result.data;
+  const description =
+    asi_and_epigraphy.asi_records[0]?.excavation_summary ||
+    sthala_purana_and_vedic.sthala_puranas[0]?.narrative_summary ||
+    `${site.name_en} (${site.district}, ${site.state}) — ASI archaeology, epigraphy & Sthala Purana record.`;
+  const hero = visual_assets?.find((a) => isSafeHttpUrl(a.embed_url));
+  const canonical = `${SITE_URL}/sites/${site.slug}`;
+
+  return {
+    title: `${site.name_en} — ${site.state}`,
+    description: description.slice(0, 160),
+    alternates: { canonical },
+    openGraph: {
+      title: `${site.name_en} | Puranakosh`,
+      description: description.slice(0, 160),
+      url: canonical,
+      type: 'article',
+      images: hero ? [{ url: hero.embed_url, alt: hero.caption || site.name_en }] : undefined,
+    },
+  };
+}
+
 async function SiteEncyclopediaContent({ params }: SitePageProps) {
   const { slug: rawSlug } = await params;
   const slug = safeDecodeSlug(rawSlug);
@@ -405,6 +484,10 @@ async function SiteEncyclopediaContent({ params }: SitePageProps) {
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(buildSiteJsonLd(result.data)) }}
+      />
       <SiteHeader title={site.name_en} subtitle={site.name_local} />
 
       {visual_assets.length > 0 && (() => {
