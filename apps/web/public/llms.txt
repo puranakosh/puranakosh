@@ -1,0 +1,22 @@
+# Puranakosh
+
+> Puranakosh is an open, non-profit Indian heritage encyclopedia that strictly separates Layer 1 (ASI archaeological records & epigraphy), Layer 2 (Sthala Puranas, Itihasa, kavulu, rishis, peethadhipathis, yoga, and sampradaya traditions), and Layer 3 (scholarly correlations) with Indian Copyright Act (1957) Sec. 28 compliance.
+
+## Core Navigation
+- [Home & Hybrid Search](https://staging.puranakosh.in/): Instant search across 535+ Indian monuments, temples, and epigraphy records.
+- [Heritage Archive](https://staging.puranakosh.in/explore): Browse ASI-protected monuments and living temples by state, dynasty, and style.
+- [Heritage Atlas](https://staging.puranakosh.in/map): Interactive map of Indian heritage sites with geodesic coordinates.
+- [Legal, Attribution & Open API](https://staging.puranakosh.in/about): Sec. 28 public-domain policy, 3-layer epistemic charter, and scholar correction form.
+
+## Open Research API (Read-Only)
+- [Nearby Sites (PostGIS)](https://api-staging.puranakosh.in/sites/nearby?lat=17.45&lon=78.48&radius_km=150&limit=15): Geodesic radius discovery by latitude/longitude.
+- [3-Layer RAG Search](https://api-staging.puranakosh.in/rag/search?q=ramappa+kakatiya&limit=5): Citation-backed heritage passages across Layers 1–3.
+- [Pre-1966 Public-Domain Epigraphy](https://api-staging.puranakosh.in/citations/public-domain?q=Epigraphia+Indica&limit=25): Verified pre-1966 Internet Archive volumes (Epigraphia Indica, SII, CII).
+
+## Featured 3-Layer Pilot Sites
+- [Lepakshi Veerabhadra Temple](https://staging.puranakosh.in/sites/lepakshi-veerabhadra-temple): 16th-century Vijayanagara shrine with ASI epigraphy and Ramayana Jatayu tradition.
+- [Ramappa Temple (Rudreswara)](https://staging.puranakosh.in/sites/ramappa-temple): 1213 CE Kakatiya UNESCO temple with sandbox foundation and floating bricks.
+- [Alampur Navabrahma & Jogulamba](https://staging.puranakosh.in/sites/alampur-navabrahma-temples): 7th–8th century Badami Chalukya Nagara shrines and Shakti Peetha.
+- [Srisailam Mallikarjuna Temple](https://staging.puranakosh.in/sites/srisailam-mallikarjuna-temple): Jyotirlinga and Maha Shakti Peetha in the Nallamala hills.
+- [Draksharama Bhimeswara Temple](https://staging.puranakosh.in/sites/draksharama-bhimeswara-temple): Eastern Chalukya Pancharama shrine with 300+ SII Vol. IV inscriptions.
+- [Hampi Group of Monuments](https://staging.puranakosh.in/sites/hampi-group-of-monuments): Vijayanagara imperial capital and Kishkindha sacred geography.

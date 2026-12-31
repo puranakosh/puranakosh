@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import {
   BookOpen,
   ChevronLeft,
@@ -44,10 +44,13 @@ export function StoryBeatStepper({
   const [index, setIndex] = useState(0);
   const [speaking, setSpeaking] = useState(false);
   const [rate, setRate] = useState<number>(1);
-  const [ttsSupported, setTtsSupported] = useState(true);
+  const ttsSupported = useSyncExternalStore(
+    () => () => {},
+    () => typeof window !== 'undefined' && 'speechSynthesis' in window,
+    () => false
+  );
 
   useEffect(() => {
-    setTtsSupported(typeof window !== 'undefined' && 'speechSynthesis' in window);
     return () => {
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
@@ -64,28 +67,31 @@ export function StoryBeatStepper({
 
   const speakBeat = useCallback(
     (beatIdx: number, speechRate: number) => {
-      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-      const beat = beats[beatIdx];
-      if (!beat) {
-        setSpeaking(false);
-        return;
-      }
-      window.speechSynthesis.cancel();
-      const text = `${beat.title}. ${beat.summary} Source: ${beat.provenance}.`;
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.lang = 'en-IN';
-      utter.rate = speechRate;
-      utter.onend = () => {
-        if (beatIdx + 1 < beats.length) {
-          setIndex(beatIdx + 1);
-          speakBeat(beatIdx + 1, speechRate);
-        } else {
+      const runBeat = (idx: number, currentRate: number) => {
+        if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+        const beat = beats[idx];
+        if (!beat) {
           setSpeaking(false);
+          return;
         }
+        window.speechSynthesis.cancel();
+        const text = `${beat.title}. ${beat.summary} Source: ${beat.provenance}.`;
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.lang = 'en-IN';
+        utter.rate = currentRate;
+        utter.onend = () => {
+          if (idx + 1 < beats.length) {
+            setIndex(idx + 1);
+            runBeat(idx + 1, currentRate);
+          } else {
+            setSpeaking(false);
+          }
+        };
+        utter.onerror = () => setSpeaking(false);
+        setSpeaking(true);
+        window.speechSynthesis.speak(utter);
       };
-      utter.onerror = () => setSpeaking(false);
-      setSpeaking(true);
-      window.speechSynthesis.speak(utter);
+      runBeat(beatIdx, speechRate);
     },
     [beats]
   );
